@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "lifepath-web-build",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8060", "--directory", "C:\\Users\\jws780\\Documents\\GitHub\\Lifepath\\Builds"],
+      "port": 8060
+    }
+  ]
+}

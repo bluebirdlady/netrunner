@@ -40,6 +40,15 @@ func plan_full_sequence(initial_snap: Dictionary) -> Array:
 	return best.get("sequence", []) as Array
 
 
+# Returns the final SimState after executing the best planned sequence.
+# Used by MCTSTurnTree rollouts to get the post-runner-turn state.
+func plan_result(initial_snap: Dictionary) -> Dictionary:
+	var beams: Array = _run_beam(initial_snap)
+	if beams.is_empty():
+		return initial_snap
+	return _best_beam(beams).get("state", initial_snap) as Dictionary
+
+
 # ── Beam expansion ────────────────────────────────────────────────────────────
 
 func _run_beam(initial_snap: Dictionary) -> Array:

@@ -34,6 +34,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 try:
@@ -53,7 +54,7 @@ GODOT_TIMEOUT    = 600   # seconds — kill batch if it exceeds this
 # ── Godot subprocess driver ───────────────────────────────────────────────────
 
 def run_batch(godot: str, project: str, weights_path: str,
-              matchup: dict, games: int) -> dict | None:
+              matchup: dict, games: int, timeout: int = GODOT_TIMEOUT) -> dict | None:
     """
     Run one self-play batch and return parsed stats, or None on failure.
     Returns: {corp_wins, runner_wins, total, avg_turns, flatlines}
@@ -76,11 +77,11 @@ def run_batch(godot: str, project: str, weights_path: str,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=GODOT_TIMEOUT,
+            timeout=timeout,
         )
         stdout = (result.stdout or "") + (result.stderr or "")
     except subprocess.TimeoutExpired:
-        print("  [WARN] Godot batch timed out — skipping")
+        print(f"  [WARN] Godot batch timed out (>{timeout}s) — skipping")
         return None
     except FileNotFoundError:
         sys.exit(f"ERROR: Godot executable not found: {godot!r}")
@@ -162,17 +163,57 @@ def compute_fitness(stats_list: list[dict], side: str) -> float:
     return fitness
 
 
+# ── Parallel fitness evaluation ───────────────────────────────────────────────
+
+def evaluate_solution(task: tuple) -> tuple:
+    """
+    Worker entry point (runs in a separate process). Evaluates one candidate
+    weight vector across all matchups and returns (index, x_clamped, weights,
+    stats_list). Each worker writes its own weights file (keyed by population
+    index) so concurrent workers never race on the same path.
+    """
+    (index, x, names, lo, hi, matchups, godot, project, games, tmp_dir, timeout, fixed_weights) = task
+
+    x_clamped = clamp_vector(x, lo, hi)
+    weights   = {**vector_to_weights(names, x_clamped), **fixed_weights}
+
+    weights_tmp = str(Path(tmp_dir) / f"_current_weights_{index}.json")
+    with open(weights_tmp, "w") as f:
+        json.dump(weights, f, indent=2)
+
+    stats_list = []
+    for matchup in matchups:
+        stats = run_batch(godot, project, weights_tmp, matchup, games, timeout=timeout)
+        if stats:
+            stats_list.append(stats)
+
+    return index, x_clamped, weights, stats_list
+
+
 # ── Chromosome helpers ────────────────────────────────────────────────────────
 
-def build_chromosome(config: dict, side: str) -> tuple[list[str], list[float], list[float], list[float], list[float]]:
-    """Return (names, x0, lo, hi, sigmas) for the given side."""
-    params = config[side]
-    names  = list(params.keys())
-    x0     = [params[k]["initial"] for k in names]
-    lo     = [params[k]["lo"]      for k in names]
-    hi     = [params[k]["hi"]      for k in names]
-    sigmas = [params[k]["sigma"]   for k in names]
-    return names, x0, lo, hi, sigmas
+def build_chromosome(config: dict, side: str) -> tuple:
+    """
+    Return (names, x0, lo, hi, sigmas, fixed_weights) for the given side.
+    Params with "fixed": true are excluded from the CMA-ES chromosome and
+    collected into fixed_weights (merged into every candidate's weights dict
+    before passing to Godot, so Godot still receives their values).
+    """
+    params        = config[side]
+    names, x0, lo, hi, sigmas = [], [], [], [], []
+    fixed_weights = {}
+    for k, v in params.items():
+        if not isinstance(v, dict):
+            continue
+        if v.get("fixed", False):
+            fixed_weights[k] = v["initial"]
+        else:
+            names.append(k)
+            x0.append(v["initial"])
+            lo.append(v["lo"])
+            hi.append(v["hi"])
+            sigmas.append(v["sigma"])
+    return names, x0, lo, hi, sigmas, fixed_weights
 
 
 def clamp_vector(x: list[float], lo: list[float], hi: list[float]) -> list[float]:
@@ -222,7 +263,17 @@ def main():
     parser.add_argument("--best",    default=str(Path(__file__).parent / "best_weights.json"))
     parser.add_argument("--seed",    type=int, default=42)
     parser.add_argument("--restarts",type=int, default=1)
+    parser.add_argument("--workers", type=int, default=os.cpu_count() or 4,
+                         help="Parallel Godot batches to run at once (default: CPU count)")
+    parser.add_argument("--timeout", type=int, default=None,
+                         help="Per-matchup-batch timeout in seconds "
+                              "(default: scales with --games to allow for parallel contention)")
     args = parser.parse_args()
+
+    # 150 sec/game covers the slower matchups (~80 sec/game measured in isolation)
+    # plus headroom for CPU contention when --workers runs several Godot
+    # processes concurrently.
+    timeout = args.timeout if args.timeout is not None else max(GODOT_TIMEOUT, args.games * 150)
 
     with open(args.config) as f:
         config = json.load(f)
@@ -231,17 +282,19 @@ def main():
     if not matchups:
         sys.exit("ERROR: no matchups defined in weights_config.json")
 
-    names, x0, lo, hi, sigmas = build_chromosome(config, args.side)
+    names, x0, lo, hi, sigmas, fixed_weights = build_chromosome(config, args.side)
     sigma0 = sum(sigmas) / len(sigmas)   # mean initial step size
 
     print(f"Optimising {args.side} weights ({len(names)} params) across {len(matchups)} matchup(s)")
-    print(f"Games per eval: {args.games}  |  Initial sigma: {sigma0:.3f}")
-    print(f"Params: {names}")
+    print(f"Games per eval: {args.games}  |  Initial sigma: {sigma0:.3f}  |  Workers: {args.workers}  |  Timeout: {timeout}s")
+    print(f"Tunable params: {names}")
+    if fixed_weights:
+        print(f"Fixed params:   {fixed_weights}")
 
-    logger      = TunerLogger(args.log, names)
+    logger       = TunerLogger(args.log, names)
     best_fitness = -1e9
     best_x       = list(x0)
-    weights_tmp  = str(Path(__file__).parent / "_current_weights.json")
+    tmp_dir      = str(Path(__file__).parent)
     eval_count   = 0
 
     for restart in range(args.restarts):
@@ -262,40 +315,39 @@ def main():
 
         es = cma.CMAEvolutionStrategy(x0, sigma0, opts)
 
-        while not es.stop():
-            solutions = es.ask()
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            while not es.stop():
+                solutions = es.ask()
 
-            fitnesses = []
-            for x in solutions:
-                x_clamped = clamp_vector(x, lo, hi)
-                weights   = vector_to_weights(names, x_clamped)
+                tasks = [
+                    (i, x, names, lo, hi, matchups, args.godot, args.project, args.games, tmp_dir, timeout, fixed_weights)
+                    for i, x in enumerate(solutions)
+                ]
+                futures = {pool.submit(evaluate_solution, t): i for i, t in enumerate(tasks)}
 
-                with open(weights_tmp, "w") as f:
-                    json.dump(weights, f, indent=2)
+                results_by_index: dict = {}
+                for fut in as_completed(futures):
+                    index, x_clamped, weights, stats_list = fut.result()
+                    fitness = compute_fitness(stats_list, args.side)
+                    results_by_index[index] = (x_clamped, weights, stats_list, fitness)
 
-                stats_list = []
-                for matchup in matchups:
-                    stats = run_batch(args.godot, args.project, weights_tmp, matchup, args.games)
-                    if stats:
-                        stats_list.append(stats)
+                    eval_count += 1
+                    logger.log(fitness, stats_list or [{"total":0,"corp_wins":0,"runner_wins":0,"avg_turns":0,"flatlines":0}], x_clamped)
 
-                fitness = compute_fitness(stats_list, args.side)
-                fitnesses.append(-fitness)   # CMA-ES minimises; negate for maximisation
+                    if fitness > best_fitness:
+                        best_fitness = fitness
+                        best_x       = list(x_clamped)
+                        with open(args.best, "w") as f:
+                            json.dump(weights, f, indent=2)
+                        print(f"  [eval {eval_count}] NEW BEST fitness={fitness:.4f}  weights={weights}")
+                    else:
+                        print(f"  [eval {eval_count}] fitness={fitness:.4f}  (best={best_fitness:.4f})")
 
-                eval_count += 1
-                logger.log(fitness, stats_list or [{"total":0,"corp_wins":0,"runner_wins":0,"avg_turns":0,"flatlines":0}], x_clamped)
+                # Reassemble fitnesses in es.ask()'s original order before es.tell().
+                fitnesses = [-results_by_index[i][3] for i in range(len(solutions))]
 
-                if fitness > best_fitness:
-                    best_fitness = fitness
-                    best_x       = list(x_clamped)
-                    with open(args.best, "w") as f:
-                        json.dump(weights, f, indent=2)
-                    print(f"  [eval {eval_count}] NEW BEST fitness={fitness:.4f}  weights={weights}")
-                else:
-                    print(f"  [eval {eval_count}] fitness={fitness:.4f}  (best={best_fitness:.4f})")
-
-            es.tell(solutions, fitnesses)
-            es.disp()
+                es.tell(solutions, fitnesses)
+                es.disp()
 
         print(f"\nRestart {restart + 1} converged after {eval_count} evaluations")
         print(f"Best fitness: {best_fitness:.4f}")

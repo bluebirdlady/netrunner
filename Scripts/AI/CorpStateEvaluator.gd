@@ -48,12 +48,12 @@ const WIN_VALUE  :=  10000.0
 const LOSE_VALUE := -10000.0
 
 # Tunable evaluation weights — overrideable via apply_weights().
-var w_phase_econ_mult            := 1.3
-var w_rd_bare_penalty            := 10.0
-var w_hq_bare_penalty            := 6.0
-var w_breached_1ice_penalty      := 15.0
+var w_phase_econ_mult            := 6.0
+var w_rd_bare_penalty            := 0.0
+var w_hq_bare_penalty            := 16.66
 var w_breached_multi_ice_penalty := 6.0
-var w_proven_access_boost        := 0.20
+var w_breached_1ice_penalty      := 40.0
+var w_proven_access_boost        := 0.0
 
 # Operations that deal direct damage — used when computing corp_net_damage_potential.
 const DAMAGE_OP_IDS := ["neurospike", "measured_response", "punitive_counterstrike", "boom", "scorched_earth",

@@ -23,11 +23,14 @@ var _turn_tree: MCTSTurnTree
 func _init(ability_registry: AbilityRegistry) -> void:
 	super._init(ability_registry)
 	# _planner and _evaluator are inherited from CorpTurnAI_Tactical/_Strategic.
-	_turn_tree = MCTSTurnTree.new(_evaluator, _planner, _bayes)
-	_turn_tree.iterations          = 100   # halved from 200; ~1s per action vs ~2-3s
-	_turn_tree.expansion_sequences = 5
-	_turn_tree.rollout_depth       = 3    # reduced from 4; saves ~25% per rollout
-	_turn_tree.rollout_beam_width  = 2
+	var _runner_evaluator: RunnerStateEvaluator = RunnerStateEvaluator.new()
+	var _runner_planner_inst: RunnerTurnPlanner = RunnerTurnPlanner.new(_runner_evaluator)
+	_turn_tree = MCTSTurnTree.new(_evaluator, _planner, _bayes, _runner_planner_inst)
+	_turn_tree.iterations             = 95
+	_turn_tree.expansion_sequences    = 5
+	_turn_tree.rollout_depth          = 3    # reduced from 4; saves ~25% per rollout
+	_turn_tree.rollout_beam_width     = 2
+	_turn_tree.rollout_runner_beam_width = 2
 
 
 # ── Weight overrides (for evolutionary tuner) ────────────────────────────────
