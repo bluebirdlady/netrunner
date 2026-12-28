@@ -2465,10 +2465,9 @@ func _check_win_conditions() -> void:
 		_end_game("runner", "%s scored %d agenda points" % [ctx.runner_name(), ctx.runner_agenda_points()])
 		return
 
-	# Flatline — runner has no cards in grip
-	if ctx.runner_hand.is_empty() and ctx.active_player == "runner":
-		_end_game("corp", "\"%s\" flatlined (empty grip)" % ctx.runner_name())
-		return
+	# An empty grip is not a loss. The Runner is flatlined only when damage exceeds
+	# the cards in grip (AbilityInterpreter._deal_damage sets ctx.game_over) or when
+	# max hand size drops below 0; both arrive here through the ctx.game_over branch.
 
 
 func _end_game(winner: String, reason: String) -> void:

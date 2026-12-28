@@ -1,0 +1,423 @@
+# Plan: Fixing the 2026-12-28 Audit Findings
+
+## Goal
+
+Work through every finding in the repo audit
+(https://claude.ai/artifact/2sLoPzuLCjMn44S2cHYnwE, written against commit 738b978) in an
+order where each fix can be measured cleanly. IDs below (A1–A12, G1–G12) are the audit's.
+
+## Ordering principle
+
+The AI is judged by self-play, and self-play runs on the engine. So:
+
+1. Make the game end correctly (win/loss rules), starting with the empty-grip bug.
+2. Make self-play reproducible and measurable, so every later change has a before/after.
+3. Fix engine bugs that distort self-play games (crashes, missing identity abilities, silent no-ops).
+4. Fix the Corp AI's model: evaluator, Runner model, rollouts, ICE.
+5. Fix the Runner AI: hidden information, value scale, jack-out.
+6. Finish the special-purpose planners (kill window, fast advance, strategic rez).
+7. Rebuild the tuner. Only now are its measurements worth optimising.
+8. Clean up: dead code, structural debt, remaining hygiene.
+
+Tuning before step 7 is wasted effort: every number would be measured on a broken model.
+
+## Working conventions
+
+- **One commit per step**, each with its regression test. Run the headless test suite (built in
+  step 1.1) before every commit.
+- **Self-play checkpoint at the end of each phase** from Phase 2 on: the same seeded batch over
+  the five tuner matchups (`tuner/weights_config.json`), recorded in
+  `Planning/audit_fix_log.md` (win rate per side, mean game length, end-reason breakdown).
+  A phase is done when its gate below is met.
+- Line numbers below are as of 738b978 and will drift; search for the code they name.
+- Commit to `main` as usual, or a branch per phase if you'd rather review each phase as a PR.
+
+---
+
+## Phase 1 — Win and loss rules
+
+### 1.1 Remove the empty-grip loss (A5) — first step
+
+- **Test harness first.** Add a headless test entry point (`Scripts/Tests/run_all.gd` plus a
+  scene, run as `godot --headless --path . res://Scenes/Test/RunAll.tscn`). It runs the existing
+  test scripts' bodies without the button, prints pass/fail counts, and exits non-zero on any
+  failure. Make the tests build their card cache themselves when `user://` has none, so they
+  pass on a fresh clone. Every later step adds its tests here.
+- **Fix.** Delete the empty-grip check in `TurnManager._check_win_conditions`
+  (`Scripts/Engine/TurnManager.gd:2468-2470`). Real flatlines already end the game in
+  `AbilityInterpreter.gd:17244-17249` when damage exceeds the grip.
+- **Tests.** A Runner who starts a turn with 0 cards keeps playing; 2 damage on a 1-card grip
+  flatlines; 1 damage on a 1-card grip doesn't.
+- **Done when** the tests pass and a 20-game batch has no "flatlined (empty grip)" endings.
+- **Result (2026-12-28):** done. Runner: `godot --headless --path . res://Scenes/Test/RunAllTests.tscn`
+  (`-- --only RulesTest,RunTest` to pick suites). New `Scripts/Tests/RulesTest.gd` (8 checks)
+  passes. A 20-game batch (4 per tuner matchup) had no empty-grip endings; 3 of 20 ended with the
+  Corp decking (A3). The first headless run exposed 27 failing tests that predate this step,
+  now step 1.1b.
+
+### 1.1b Repair the stale tests
+
+The suite isn't a usable gate until it's green. Failures found on the first headless run, all
+present before 1.1:
+
+- `RunTest` (2), `CorpAITest` (6): their stub Runner decision makers lack
+  `choose_encounter_action`, which `RunStateMachine` now calls. Update the stubs to the current
+  decision-maker interface.
+- `AbilityTest` (1): "runner_hand size after 5 damage: expected 1, got 6". Check whether the test
+  or the damage effect is wrong.
+- `GameContextTest` (18): one timing check ("avg per-sim time under 5 ms") and 17 Corp AI choice
+  expectations that now get `gain_credits`. Decide case by case whether the expectation is stale
+  or the AI regressed; the timing check should become a report, not a pass/fail.
+- `TurnManagerTest.tscn` and `GameContextTest.tscn` point at each other's scripts. Swap them
+  back (the headless runner builds suites from the scripts, so it isn't affected).
+- Note for anyone running headless: after pulling a new `class_name` script, run
+  `godot --headless --path . --import` once to refresh `.godot/`'s class cache, or scripts that
+  use the new class fail to parse.
+
+### 1.2 One win-check helper (G7)
+
+- Add `GameContext.check_win()` (or a TurnManager method the engine can reach) that applies
+  `corp_points_to_win()` (Issuaq's lower threshold), the Runner's 7 points and the
+  assassination-agenda win, and declares a draw when both sides cross a threshold together.
+- Replace the ~13 copy-pasted checks (e.g. `AbilityInterpreter.gd:4222`, `:11091`,
+  `RunStateMachine.gd:1735`). `grep agenda_points_to_win` finds them.
+- **Tests:** Issuaq wins at its lowered threshold through a non-standard scoring path;
+  simultaneous threshold crossing is a draw.
+
+### 1.3 One draw function with the decking loss (G5)
+
+- Add a single `draw_cards(side, n)` path. When the Corp must draw from an empty R&D, the Corp
+  loses. Route click draws, the mandatory draw and the ~29 direct `deck.pop_*` sites through it.
+- **Tests:** a card-effect draw from empty R&D ends the game; Runner draws from an empty stack
+  do nothing (no loss).
+
+### 1.4 Flatline timing (G8)
+
+- Damage still flatlines the moment it exceeds the grip. Core damage lowers max hand size, which
+  is checked only at the Runner's discard step: a max hand size below 0 there is a flatline.
+  Move the immediate check at `AbilityInterpreter.gd:17271` / `TurnManager.gd:356` there, and
+  cover the other ways max hand size can drop.
+- **Tests:** core damage to max hand size −1 mid-turn doesn't end the game until the discard step.
+
+### 1.5 Corp turn-start order (G6)
+
+- Reorder `TurnManager.gd:167-177` to rule 5.6.1: gain allotted clicks, rez window /
+  turn-start triggers, then the mandatory draw.
+- **Test:** a turn-start trigger fires before the mandatory draw.
+
+**Phase 1 gate:** headless suite green; a 20-game batch completes with no empty-grip endings and
+no script errors in the log.
+
+---
+
+## Phase 2 — Reproducible measurement
+
+### 2.1 Seeded randomness (G11)
+
+- One `RandomNumberGenerator` per game, owned by `GameContext`, seeded from a `--seed` argument
+  (random and printed when absent). Replace the ~100 bare `randi()` / `shuffle()` calls with it.
+  Simulations get their own RNG derived from it, so AI search never shifts the real game's draws.
+- `SelfPlay.tscn` takes `--seed-base N`; game *i* uses seed `N + i`.
+- **Test:** the same seed and weights give an identical game log twice.
+
+### 2.2 Unique instance ids (G12)
+
+- Replace the milliseconds + `randi() % 1000` id in `InstalledCard.gd:54` with a per-game counter,
+  so `register_listener` (`GameContext.gd:824`) never drops a card on a collision. This is also
+  needed for 2.1's identical-replay test.
+
+### 2.3 Complete simulation clones (G10)
+
+- Make `GameContext.clone_for_sim` (`:1672`) copy fields generically (iterate the property list,
+  deep-copying arrays and dictionaries), with an explicit skip list for references that shouldn't
+  be copied. Restore `installed_turn` in `InstalledCard.clone`.
+- **Test:** fails if any `GameContext` property isn't copied or listed as skipped, so new fields
+  can't silently fall out of simulations.
+
+### 2.4 Self-play report and baseline
+
+- Make `SelfPlayRunner` print one structured line per game (seed, winner, turns, end reason), and
+  add `tuner/selfplay_report.py` to turn a batch into per-matchup win rate, mean length and an
+  end-reason chart.
+- Run the **baseline**: 50 seeded games per tuner matchup, with today's `best_weights.json` and
+  `best_corp_weights.json`. Record it in `Planning/audit_fix_log.md`. Every later checkpoint
+  reuses these seeds.
+
+### 2.5 Hygiene that affects daily work
+
+- `.gitignore`: `selfplay*.log`, `test_out.txt`, `test_err.txt`, `tuner/_current_weights*.json`,
+  `*.tmp`, `DeckAnalysis/cache/`, new run logs under `logs/`. `git rm --cached` the tracked
+  copies (the files stay on disk).
+- Make the tuner write timestamped logs instead of overwriting `tuner_log.csv`
+  (`evolutionary_tuner.py:234`).
+- Doing this now keeps the self-play runs from here on out of `git status`.
+
+**Phase 2 gate:** identical replays from a seed; baseline recorded.
+
+---
+
+## Phase 3 — Engine bugs that distort games
+
+### 3.1 Big Deal and Regenesis crash (G1)
+
+- `AbilityInterpreter.gd:9396`, `:9414`, `:9778` write `ctx.corp_score`, which doesn't exist.
+  Score through the normal agenda-scoring path (score area, points, "scored" events) and then
+  `check_win()` from 1.2.
+- **Tests:** each card scores correctly and fires `corp_scores_agenda`.
+
+### 3.2 Identity abilities that never load (G2)
+
+- Rename the keys in `Data/abilities.json` for `tao_salonga`, `rene_loup_arcemont` and
+  `zahya_sadeghi_versatile_contractor` to the real card ids, and fix the two dead hard-coded
+  checks (`RunStateMachine.gd:1130`, `:2410`).
+- Make `AbilityRegistry` warn at load time about any key that matches no card id.
+- **Tests:** each identity's ability fires in a scripted scenario.
+
+### 3.3 Effect types with no handler (G3)
+
+- Add a load-time (and test-suite) check that every effect and condition type in
+  `abilities.json` has a match arm in `_execute_effect` or the condition evaluator. It lists the
+  33 known gaps.
+- Implement them, System Gateway cards first (they're in the tuner decks), then the other sets.
+  Examples from the audit: Stavka, Pinhole Threading, the MU bonus on Keiko and Rotary,
+  `end_the_run` on Lycian Multi-Munition. Where a type is just misnamed, rename it in the JSON.
+- Make an unknown condition an error in the test suite instead of silently false.
+- This is the largest step in Phase 3: split it into one commit per card family.
+
+### 3.4 Missing await on the Corp discard (G4)
+
+- Add `await` at `TurnManager.gd:267`, so with a human Corp the Runner's turn can't start before
+  the discard finishes.
+
+### 3.5 Undeclared signals (G9)
+
+- `credits_changed`, `hand_changed` and `card_advanced` are emitted 22 times from
+  `AbilityInterpreter.gd` but never declared. Declare them (or move the emits to `GameContext`
+  where the UI already listens), and connect the UI so it updates.
+
+### 3.5b Runner AI mode choice returns the wrong type (found in step 1.1)
+
+- `SimRunnerAI.choose_modes` (`Scripts/AI/SimRunnerAI.gd:450`) returns the chosen mode
+  dictionary; every other implementation, and the callers, use indices. `draw_cards_optional`
+  (`AbilityInterpreter.gd:1063`) then fails with "Invalid operands 'Dictionary' and 'int'", so
+  the Runner AI never takes optional draws (Lat: Ethical Freelancer, Calvin B4L3Y, Flywheel,
+  Lilypad and others). It showed up 12 times in 4 Lat games. Return indices and check the other
+  `choose_modes` callers.
+
+### 3.6 Coverage CSVs tell the truth
+
+- Re-mark System Gateway cards affected by 3.2 and 3.3 as partial until fixed, and add a
+  "rules implemented" column separate from AI coverage (the CSVs currently mean the latter).
+
+**Phase 3 gate:** checkpoint batch has no script errors, the handler check reports zero unknown
+types for System Gateway cards, and the three identities' abilities show up in game logs.
+
+---
+
+## Phase 4 — Corp AI model
+
+Start with a diagnostic, then fix in order of damage. Each step adds evaluator unit tests built on
+hand-made positions, so the bugs can't come back unseen.
+
+### 4.1 Evaluation probe
+
+- Add a test tool that loads a fixed position, lists every candidate action, and prints
+  `CorpStateEvaluator.evaluate()` for each. Use it to confirm A1–A3 on the audit's worked examples
+  before changing anything, and keep those positions as regression tests.
+
+### 4.2 Scored points dominate (A1)
+
+- Value an installed agenda at most (probability of scoring × its points), always below the value
+  of scoring it (`CorpStateEvaluator.gd:666`, `:771-777`).
+- When the projection scores an agenda, remove only the agenda; keep the remote and its ICE
+  (`:1316-1318`).
+- **Test:** in the worked example (turn 8, 0–0, 8 credits, 1 click, 3/2 agenda at 2 advancements
+  behind 1 ICE), "advance to score" beats "gain a credit".
+
+### 4.3 Expected-value Runner model (A2)
+
+- Replace the "+2 points if success > 50%" threshold (`:2003-2014`, `:2094-2105`) with
+  success probability × agenda density × average points. The Corp knows how many agendas remain in
+  its own R&D and HQ, so density is computed, not guessed.
+- Put the access-value calculation in one shared helper used by both `CorpStateEvaluator` and
+  `RunnerStateEvaluator`, so the two sides can't drift apart again.
+- **Test:** the audit's R&D example (2 breakers, 6 credits, 1 ICE, about 62% success) books an
+  expected steal near 0.12 points, not 2.
+
+### 4.4 Rollouts with a real hand and a deck-out cost (A3)
+
+- On a projected Corp draw, move a random card from the Corp's actual remaining deck contents into
+  the simulated hand (`MCTSTurnTree.gd:405-414`, `CorpStateEvaluator.gd:1063-1066`), using the
+  simulation RNG from 2.1.
+- Add a steep penalty as R&D runs low, and drop the draw-urgency and hand-size bonuses
+  (`:904-925`, `:988`) when R&D is below a few cards.
+- **Test:** a projected draw adds a card that can then be installed; with 2 cards left in R&D,
+  "draw" scores below "gain a credit".
+
+### 4.5 ICE costs and strength (A6, A7)
+
+- Charge rez costs in the Corp projection and track rezzed vs unrezzed ICE
+  (`CorpStateEvaluator.gd:1130-1138`). Replace the Runner's flat 2.5 credits per ICE (`:2090`)
+  and the rollout's "every ICE rezzed, costs 2 to break" (`MCTSTurnTree.gd:343-383`) with strength
+  and break cost against the Runner's actual breakers.
+- Give the missing-breaker penalty its own weight, separate from `w_proven_access_boost`
+  (`:2067-2069` vs `:2078`), and add it to the tuner config.
+
+### 4.6 Turn and phase handling (A9)
+
+- Advance `turn_number` in `_start_of_corp_turn` inside rollouts (`MCTSTurnTree.gd:405`), so
+  phase and late-game terms move.
+- Replace the 6× early-credit step (`CorpStateEvaluator.gd:654-666`, `:674`) with a smooth curve,
+  and check that 2 credits no longer beat a scored 2-point agenda.
+
+### 4.7 Candidate list (A10)
+
+- Generate advance and score candidates before installs, or raise the 20-entry cap
+  (`SnapshotCandidateGenerator.gd:23`, `:39-53`).
+- **Test:** with several ICE, an agenda and an asset in hand, an advance action survives the cut.
+
+### 4.8 Search diversity (A11)
+
+- Add some randomness to the Runner-reply model (sample among the top servers instead of always
+  the single best) and keep the tree between clicks of the same turn instead of rebuilding it.
+  Lowest priority in this phase; skip it if 4.2–4.7 already make the Corp competent.
+
+**Phase 4 gate:** against the baseline seeds, Corp deck-out endings fall to near zero, the Corp
+scores agendas in the logs when it can, and Corp win rate doesn't drop in any matchup.
+
+---
+
+## Phase 5 — Runner AI
+
+### 5.1 No more peeking (A4)
+
+- `RunnerStateEvaluator.gd:275-280`, `:446-451` and `RunnerCandidateGenerator.gd:192-204` read
+  face-down cards. Give the Runner only what it could know: rezzed cards, cards it has accessed
+  before, advancement counters and how heavily a remote is protected. Unknown remotes get an
+  expected value from the Corp's likely agenda density. Stealing is no longer certain.
+- Add a test that fails if Runner AI code reads a face-down card's identity (for example, a
+  wrapper that hides card data for unrezzed, unaccessed Corp cards in the Runner's view).
+
+### 5.2 Value scale (A8)
+
+- Rebalance `RunnerStateEvaluator.gd:48-60`, `:438-444`: an R&D access at about 171 utility
+  dwarfs a breaker (40) and credits (2 each). Put everything on one scale, expected agenda points,
+  with economy and rig valued by what they enable.
+- Use the shared access helper from 4.3.
+
+### 5.3 Jack-out decision (A8)
+
+- `SimRunnerAI.gd:236-239`: the live Runner never jacks out. Add a decision at each jack-out
+  point comparing the expected value of continuing (ICE ahead, credits, damage risk) with stopping.
+
+**Phase 5 gate:** against the baseline seeds, the Runner checks unrezzed remotes, sometimes hits
+assets and traps, and its win rate is reported (a drop is expected now that it can't cheat).
+
+---
+
+## Phase 6 — Special-purpose planners
+
+### 6.1 Kill window (A12 and missing lines)
+
+- Use strict `>` in the lethality checks (`KillWindowPlanner.gd:87`, `:96`, `:106`, `:176`), to
+  match the engine.
+- Add the missing lines: Punitive Counterstrike, meat damage while the Runner is tagged, and
+  extra-click combos.
+
+### 6.2 Fast advance
+
+- Fill `FastAdvancePlanner`'s empty tables of extra-click and counter-placing operations
+  (`FastAdvancePlanner.gd:22-31`), and add Biotic Labor's ability entry. After 4.2 the MCTS will
+  also value the Seamless Launch lines it can already model.
+
+### 6.3 Strategic rez, remaining pieces
+
+- In `CorpRunAI.gd`: bluff and ambush play (leave cheap ICE unrezzed to tax the Runner, rez traps
+  on access), Inside Job handling, and rez logic for assets and upgrades beyond "rez if
+  affordable".
+
+**Phase 6 gate:** scripted scenarios for each new line pass; checkpoint batch recorded.
+
+---
+
+## Phase 7 — Rebuild the tuner
+
+All in `tuner/evolutionary_tuner.py` unless noted.
+
+1. Fitness is win rate only (`:160-162`). Report game length and end reasons separately.
+2. Common random numbers: every candidate plays the same seeds (2.1).
+3. Re-test the top candidates on fresh seeds before saving any "best" (`:337-341`), and compare
+   with CMA-ES's own mean.
+4. Count games from the structured per-game lines (2.4), not "flatlined" log lines (`:96`).
+5. Raise on failed or timed-out batches instead of dropping them (`:185-188`), and count draws.
+6. Expose the structural constants from Phase 4 (agenda valuation, access model, deck-out penalty,
+   missing-breaker weight, early-credit curve) as tunable weights, and unpin the Corp weights in
+   `weights_config.json` that the model changes make meaningful.
+7. Update `Planning/plan_evolutionary_ai_tuner.md` to describe the new design.
+
+**Phase 7 gate:** a full tuner run whose re-tested best beats the Phase 6 checkpoint by more than
+the seed-to-seed noise band, measured on held-out seeds.
+
+---
+
+## Phase 8 — Cleanup and structural debt
+
+- **Dead code:** delete the legacy click-level search (`MCTSTree.gd`, `DeterminizationSampler.gd`,
+  `SimCorpAI.gd`, `GameSimulator.gd`, `_card_pool` in `CorpTurnAI_MCTS.gd:18`, `:50-67`) and the
+  tests that only exist for it.
+- **Stale data:** confirm `Data/Campaign/` and `Campaign/cards.json` (11 MB) are unused, then
+  remove them.
+- **Godot-imported CSVs:** set the CSV importer to keep the coverage CSVs as data, then delete the
+  86 `*.translation` files.
+- **Mulligan in the engine:** move the duplicated logic out of `Main.gd` and `SelfPlayRunner.gd`.
+- **Card-id special cases:** replace the ~39 hard-coded card-id comparisons with ability data,
+  as they come up.
+- **`has_method()` defaults and `_abilities` reads:** replace the 452 silent `has_method()` checks
+  and 74 private `_abilities` reads with a proper interface on `AbilityRegistry`, as files are
+  touched.
+- **`_execute_effect`:** the ~16,000-line, 571-branch match. Split it into per-family handler
+  files behind a dispatch table, one family at a time, relying on the Phase 1–3 tests. This is
+  ongoing work, not a gate.
+- **CI:** a GitHub Actions workflow that runs the headless suite and the handler check from 3.3
+  on every push (Godot has headless Linux builds).
+
+---
+
+## Progress tracker
+
+| Step | Finding | Status |
+|---|---|---|
+| 1.1 | A5 empty-grip loss + headless test runner | done |
+| 1.1b | Repair the 27 stale tests | |
+| 1.2 | G7 win-check helper | |
+| 1.3 | G5 draw function / decking | |
+| 1.4 | G8 flatline timing | |
+| 1.5 | G6 Corp turn order | |
+| 2.1 | G11 seeded RNG | |
+| 2.2 | G12 instance ids | |
+| 2.3 | G10 clone completeness | |
+| 2.4 | Self-play report + baseline | |
+| 2.5 | Hygiene | |
+| 3.1 | G1 Big Deal / Regenesis | |
+| 3.2 | G2 identity keys | |
+| 3.3 | G3 missing handlers | |
+| 3.4 | G4 discard await | |
+| 3.5 | G9 undeclared signals | |
+| 3.5b | Runner AI `choose_modes` type | |
+| 3.6 | Coverage CSVs | |
+| 4.1 | Evaluation probe | |
+| 4.2 | A1 scoring value | |
+| 4.3 | A2 Runner model | |
+| 4.4 | A3 rollout hand / deck-out | |
+| 4.5 | A6, A7 ICE model | |
+| 4.6 | A9 turn and phase | |
+| 4.7 | A10 candidate cap | |
+| 4.8 | A11 search diversity | |
+| 5.1 | A4 hidden information | |
+| 5.2 | A8 value scale | |
+| 5.3 | A8 jack-out | |
+| 6.1 | A12 kill window | |
+| 6.2 | Fast advance | |
+| 6.3 | Strategic rez | |
+| 7 | Tuner rebuild | |
+| 8 | Cleanup | |
