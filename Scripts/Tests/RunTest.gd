@@ -126,6 +126,10 @@ func _test_rezzed_barrier_broken_run_succeeds() -> void:
 	var agenda_card   := InstalledCard.make(agenda_record, remote.server_id, "root", false)
 	remote.install_in_root(agenda_card)
 
+	# Cleaver: fracter, 1cr per barrier subroutine; strength 3 beats Palisade's 2.
+	ctx.runner_credits = 5
+	ctx.runner_rig.append(InstalledCard.make(_fake_breaker("cleaver", 3, "fracter"), "runner_rig", "rig", true))
+
 	ctx.corp_decision_maker   = _CorpRezAll.new()
 	ctx.runner_decision_maker = _RunnerBreakAll.new()  # breaks all subroutines
 
@@ -188,6 +192,19 @@ func _fake_ice(id: String, rez_cost: int, subtypes: Array) -> CardRecord:
 	return r
 
 
+func _fake_breaker(id: String, strength: int, breaker_subtype: String) -> CardRecord:
+	var r           := CardRecord.new()
+	r.id            = id
+	r.title         = id.capitalize()
+	r.card_type     = "program"
+	r.side          = "runner"
+	r.cost          = 0
+	r.strength      = strength
+	r.subtypes      = ["icebreaker", breaker_subtype]
+	r.stripped_text = ""
+	return r
+
+
 func _fake_agenda(id: String, adv_req: int, points: int) -> CardRecord:
 	var r                    := CardRecord.new()
 	r.id                     = id
@@ -229,20 +246,22 @@ class _CorpRezAll:
 
 # Runner never breaks subroutines and never jacks out.
 class _RunnerNeverBreakNeverJack:
-	func choose_break_subroutines(_ice: InstalledCard, _subs: Array, _ctx: GameContext) -> Array:
-		return []
+	func choose_encounter_action(_encounter: EncounterState, _ctx: GameContext) -> Dictionary:
+		return {"type": "done"}
 	func choose_jack_out(_ctx: GameContext) -> bool:
 		return false
 	func choose_trash(_card: CardRecord, _ctx: GameContext) -> bool:
 		return false
 
-# Runner breaks all subroutines and never jacks out.
+# Runner breaks every subroutine with its first matching breaker and never jacks out.
 class _RunnerBreakAll:
-	func choose_break_subroutines(_ice: InstalledCard, subs: Array, _ctx: GameContext) -> Array:
-		var all_indices: Array = []
-		for i in range(subs.size()):
-			all_indices.append(i)
-		return all_indices
+	func choose_encounter_action(encounter: EncounterState, _ctx: GameContext) -> Dictionary:
+		var unbroken: Array = encounter.unbroken_indices()
+		var breakers: Array = encounter.breakers_for_ice()
+		if unbroken.is_empty() or breakers.is_empty():
+			return {"type": "done"}
+		var breaker: InstalledCard = breakers[0] as InstalledCard
+		return {"type": "break_subroutine", "card_id": breaker.card_id, "sub_index": unbroken[0]}
 	func choose_jack_out(_ctx: GameContext) -> bool:
 		return false
 	func choose_trash(_card: CardRecord, _ctx: GameContext) -> bool:

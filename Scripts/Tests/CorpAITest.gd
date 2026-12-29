@@ -40,6 +40,7 @@ func _on_run_pressed() -> void:
 	# Integrated run tests
 	await _test_ai_rezzes_palisade_stops_run()
 	await _test_ai_holds_palisade_when_broke()
+	await _test_ai_rezzes_below_floor_to_save_agenda()
 	await _test_ai_rezzes_whitespace_drains_runner()
 
 	_log("")
@@ -95,6 +96,8 @@ func _test_rez_strength_zero_with_subroutines() -> void:
 
 
 # ── Integrated run tests ──────────────────────────────────────────────────────
+# The run engine asks the Corp through choose_window_action(), which CorpTurnAI
+# implements by forwarding ICE rez decisions to CorpRunAI.should_rez_ice().
 
 func _test_ai_rezzes_palisade_stops_run() -> void:
 	_log("\n[b]Integrated 1[/b] — AI rezzes Palisade, subroutine ends run")
@@ -104,7 +107,7 @@ func _test_ai_rezzes_palisade_stops_run() -> void:
 	var ice_card := _make_installed_ice("palisade", 3, 2, ["barrier"], remote.server_id)
 	remote.install_ice(ice_card)
 
-	ctx.corp_decision_maker   = CorpRunAI.new(_ability_registry)
+	ctx.corp_decision_maker   = CorpTurnAI.new(_ability_registry)  # answers the run's rez windows via CorpRunAI
 	ctx.runner_decision_maker = _RunnerNeverBreak.new()
 
 	await _run(ctx, remote.server_id)
@@ -115,26 +118,45 @@ func _test_ai_rezzes_palisade_stops_run() -> void:
 
 
 func _test_ai_holds_palisade_when_broke() -> void:
-	_log("\n[b]Integrated 2[/b] — AI holds Palisade when below credit floor")
+	_log("\n[b]Integrated 2[/b] — AI holds Palisade when below credit floor (no agenda at stake)")
 	var ctx := _make_context(4)  # 4 credits, Palisade costs 3, leaves 1 — below floor
 
 	var remote   := ctx.create_remote_server()
 	var ice_card := _make_installed_ice("palisade", 3, 2, ["barrier"], remote.server_id)
 	remote.install_ice(ice_card)
 
-	var agenda_record := _make_agenda("priority_requisition", 3, 2)
-	var agenda_card   := InstalledCard.make(agenda_record, remote.server_id, "root", false)
-	remote.install_in_root(agenda_card)
+	var asset_record := _make_asset("test_asset", 2)
+	remote.install_in_root(InstalledCard.make(asset_record, remote.server_id, "root", false))
 
-	ctx.corp_decision_maker   = CorpRunAI.new(_ability_registry)
+	ctx.corp_decision_maker   = CorpTurnAI.new(_ability_registry)  # answers the run's rez windows via CorpRunAI
 	ctx.runner_decision_maker = _RunnerNeverBreak.new()
 
 	await _run(ctx, remote.server_id)
 
-	# AI didn't rez, runner passed unrezzed ice and stole agenda
 	_expect_eq("palisade not rezzed", int(ice_card.is_rezzed), 0)
 	_expect_eq("run succeeded (AI held ice)", int(ctx.run_successful), 1)
-	_expect_eq("runner stole agenda", ctx.runner_agenda_points(), 2)
+	_expect_eq("corp kept its credits", ctx.corp_credits, 4)
+
+
+func _test_ai_rezzes_below_floor_to_save_agenda() -> void:
+	_log("\n[b]Integrated 2b[/b] — AI rezzes Palisade below the credit floor to stop an agenda steal")
+	var ctx := _make_context(4)  # same credits as Integrated 2
+
+	var remote   := ctx.create_remote_server()
+	var ice_card := _make_installed_ice("palisade", 3, 2, ["barrier"], remote.server_id)
+	remote.install_ice(ice_card)
+
+	var agenda_record := _make_agenda("priority_requisition", 3, 2)
+	remote.install_in_root(InstalledCard.make(agenda_record, remote.server_id, "root", false))
+
+	ctx.corp_decision_maker   = CorpTurnAI.new(_ability_registry)  # answers the run's rez windows via CorpRunAI
+	ctx.runner_decision_maker = _RunnerNeverBreak.new()
+
+	await _run(ctx, remote.server_id)
+
+	_expect_eq("palisade rezzed", int(ice_card.is_rezzed), 1)
+	_expect_eq("run ended by Palisade", int(ctx.run_successful), 0)
+	_expect_eq("runner stole nothing", ctx.runner_agenda_points(), 0)
 
 
 func _test_ai_rezzes_whitespace_drains_runner() -> void:
@@ -146,7 +168,7 @@ func _test_ai_rezzes_whitespace_drains_runner() -> void:
 	var ice_card := _make_installed_ice("whitespace", 0, 0, ["code_gate"], remote.server_id)
 	remote.install_ice(ice_card)
 
-	ctx.corp_decision_maker   = CorpRunAI.new(_ability_registry)
+	ctx.corp_decision_maker   = CorpTurnAI.new(_ability_registry)  # answers the run's rez windows via CorpRunAI
 	ctx.runner_decision_maker = _RunnerNeverBreak.new()
 
 	await _run(ctx, remote.server_id)
@@ -190,6 +212,16 @@ func _make_installed_ice(id: String, cost: int, strength: int, subtypes: Array, 
 	record.stripped_text = ""
 	return InstalledCard.make(record, server_id, "ice", false)
 
+func _make_asset(id: String, rez_cost: int) -> CardRecord:
+	var r           := CardRecord.new()
+	r.id            = id
+	r.title         = id
+	r.card_type     = "asset"
+	r.side          = "corp"
+	r.cost          = rez_cost
+	r.stripped_text = ""
+	return r
+
 func _make_agenda(id: String, adv_req: int, points: int) -> CardRecord:
 	var r                     := CardRecord.new()
 	r.id                      = id
@@ -224,8 +256,8 @@ func _log(text: String) -> void:
 # ── Stub Runner decision maker ────────────────────────────────────────────────
 
 class _RunnerNeverBreak:
-	func choose_break_subroutines(_ice: InstalledCard, _subs: Array, _ctx: GameContext) -> Array:
-		return []
+	func choose_encounter_action(_encounter: EncounterState, _ctx: GameContext) -> Dictionary:
+		return {"type": "done"}
 	func choose_jack_out(_ctx: GameContext) -> bool:
 		return false
 	func choose_trash(_card: CardRecord, _ctx: GameContext) -> bool:

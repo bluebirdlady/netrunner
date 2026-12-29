@@ -10,7 +10,8 @@ extends Node
 #
 # Each test script expects the node layout of its scene
 # (VBoxContainer/RunButton + VBoxContainer/OutputLabel) and reports through
-# _pass_count / _fail_count after awaiting _on_run_pressed(). This runner builds
+# _pass_count / _fail_count (and optionally _known_fail_count) after awaiting
+# _on_run_pressed(). This runner builds
 # that layout itself instead of loading the .tscn files.
 #
 # Not included: CardViewTest (visual check only) and DataLayerTest (fetches from
@@ -39,6 +40,7 @@ func _ready() -> void:
 
 	var total_pass := 0
 	var total_fail := 0
+	var total_known := 0
 	var broken: Array[String] = []
 	var summary: Array[String] = []
 
@@ -56,14 +58,16 @@ func _ready() -> void:
 			continue
 		total_pass += result.passed
 		total_fail += result.failed
-		summary.append("  %-24s  %3d passed  %3d failed  (%.1fs)"
-				% [suite_name, result.passed, result.failed, secs])
+		total_known += result.known
+		var known_note := ("  %d known" % result.known) if result.known > 0 else ""
+		summary.append("  %-24s  %3d passed  %3d failed%s  (%.1fs)"
+				% [suite_name, result.passed, result.failed, known_note, secs])
 
 	print("\n=== Summary ===")
 	for line in summary:
 		print(line)
-	print("  TOTAL: %d passed, %d failed, %d suites did not run"
-			% [total_pass, total_fail, broken.size()])
+	print("  TOTAL: %d passed, %d failed, %d known failures, %d suites did not run"
+			% [total_pass, total_fail, total_known, broken.size()])
 
 	get_tree().quit(1 if total_fail > 0 or not broken.is_empty() else 0)
 
@@ -99,6 +103,8 @@ func _run_suite(path: String) -> Dictionary:
 		"ok": true,
 		"passed": int(root.get("_pass_count")),
 		"failed": int(root.get("_fail_count")),
+		# Optional: suites may track checks the AI is known to fail (not counted as failures).
+		"known": int(root.get("_known_fail_count")) if "_known_fail_count" in root else 0,
 	}
 	root.queue_free()
 	await get_tree().process_frame

@@ -128,9 +128,15 @@ func _test_urtica_cipher() -> void:
 	# Give runner 6 cards in grip
 	for i in range(6):
 		ctx.runner_hand.append({"card_id": "runner_card_%d" % i})
+	# The access trigger reads the accessed card from the event data, and the
+	# Corp's 2cr payment is optional: use a Corp that always pays.
+	ctx.corp_credits = 5
+	ctx.current_event_data = {"card": urtica_card}
+	ctx.corp_decision_maker = _CorpAlwaysPays.new()
 
 	var def: Dictionary = _ability_registry.get_on_access("urtica_cipher") as Dictionary
 	await _interpreter.execute_trigger(def, ctx)
+	ctx.current_event_data = {}
 
 	# Should deal 2 + 3 = 5 net damage → 5 cards trashed from grip of 6
 	_expect_eq("runner_hand size after 5 damage", ctx.runner_hand.size(), 1)
@@ -200,3 +206,9 @@ class _AutoPicker:
 		if candidates.is_empty():
 			return null
 		return candidates[0]
+
+
+# Corp that picks the first option of any mode choice (e.g. "pay 2cr" for Urtica Cipher).
+class _CorpAlwaysPays:
+	func choose_modes(_modes: Array, _max_choices: int, _ctx: GameContext) -> Array:
+		return [0]

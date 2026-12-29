@@ -70,6 +70,24 @@ present before 1.1:
   or the AI regressed; the timing check should become a report, not a pass/fail.
 - `TurnManagerTest.tscn` and `GameContextTest.tscn` point at each other's scripts. Swap them
   back (the headless runner builds suites from the scripts, so it isn't affected).
+- **Result (2026-12-28):** done. Suite: 227 passed, 0 failed, 4 known failures, no script errors.
+  - `RunTest`, `CorpAITest`: stubs moved to `choose_encounter_action`; RunTest's break test
+    now uses a real breaker (Cleaver). CorpAITest's run tests use `CorpTurnAI`, which answers
+    the run's rez windows; a bare `CorpRunAI` no longer does. The old "hold Palisade and let a
+    2-point agenda be stolen to protect the credit floor" expectation was stale: the AI now
+    rezzes below the floor to save an agenda, and there are separate tests for both cases.
+  - `AbilityTest`: Urtica Cipher reads the accessed card from `ctx.current_event_data`, and
+    the Corp's 2cr payment is a choice; the test now supplies both.
+  - `GameContextTest`: the Corp AI tests gave the Corp 0 clicks, so the whole-turn planner had
+    nothing to plan. Neurospike tests now score an agenda first (Spike damage = points scored
+    this turn). The trap-advance test was dropped (its expectation isn't a rule of good play).
+    The agenda-placement test no longer has spare ice in hand. Tests 18 and 19 (install an
+    upgrade into the iced agenda remote) are correct but fail because of A9; they are marked
+    as known failures and will fail as "unexpected pass" once step 4.6 fixes it. The per-sim
+    timing check is now reported, not checked.
+  - Known failures: `_expect_eq_known_failure` in `GameContextTest.gd`; `RunAllTests` reports
+    them separately and doesn't fail on them.
+  - Added `Scripts/Tests/RulesTest.tscn`; swapped the two mislabelled scene files.
 - Note for anyone running headless: after pulling a new `class_name` script, run
   `godot --headless --path . --import` once to refresh `.godot/`'s class cache, or scripts that
   use the new class fail to parse.
@@ -269,6 +287,9 @@ hand-made positions, so the bugs can't come back unseen.
   phase and late-game terms move.
 - Replace the 6× early-credit step (`CorpStateEvaluator.gd:654-666`, `:674`) with a smooth curve,
   and check that 2 credits no longer beat a scored 2-point agenda.
+- GameContextTest AI tests 18 and 19 are known failures from A9 (three clicks for credits
+  outscore installing an upgrade). They should start passing here: switch them back from
+  `_expect_eq_known_failure` to `_expect_eq`.
 
 ### 4.7 Candidate list (A10)
 
@@ -388,7 +409,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | Step | Finding | Status |
 |---|---|---|
 | 1.1 | A5 empty-grip loss + headless test runner | done |
-| 1.1b | Repair the 27 stale tests | |
+| 1.1b | Repair the 27 stale tests | done |
 | 1.2 | G7 win-check helper | |
 | 1.3 | G5 draw function / decking | |
 | 1.4 | G8 flatline timing | |
