@@ -165,6 +165,21 @@ present before 1.1:
   Move the immediate check at `AbilityInterpreter.gd:17271` / `TurnManager.gd:356` there, and
   cover the other ways max hand size can drop.
 - **Tests:** core damage to max hand size −1 mid-turn doesn't end the game until the discard step.
+- **Result (2026-12-29):** done. Suite: 260 passed, 0 failed, 4 known failures.
+  - Rule 1.7.2b, verbatim: "The Runner is also flatlined if, at the beginning of their discard
+    step, their maximum hand size is less than 0."
+  - `_deal_damage` no longer flatlines on a max hand size below 0. It logs a warning instead.
+    Damage greater than the grip still flatlines at once.
+  - `TurnManager._runner_discard_to_hand_limit` checks max hand size first and ends the game
+    there. This one check covers every way max hand size can drop (core damage, Keeling, a
+    lost bonus), and a Runner who raises it again during the turn survives.
+  - No AI code assumed the old immediate flatline.
+  - RulesTest tests 15-17: core damage to −1 mid-turn, a full Runner turn at −1 (the actions
+    run, then the flatline is signalled once), and a max hand size raised back to 0.
+  - Self-play, 20 games: Runner 15, Corp 5. Endings: 11 Runner agenda points, 6 Corp decking,
+    2 Corp agenda points, 1 damage flatline. No game hit the hand-size flatline. Script errors
+    are only from known later steps: 3.5b (13), 3.5c (4) and 3.1 (1, Big Deal's
+    `ctx.corp_score`, now at line 9369).
 
 ### 1.5 Corp turn-start order (G6)
 
@@ -229,7 +244,7 @@ no script errors in the log.
 
 ### 3.1 Big Deal and Regenesis crash (G1)
 
-- `AbilityInterpreter.gd:9385` and `:9765` write `ctx.corp_score`, which doesn't exist (the
+- `AbilityInterpreter.gd:9369` and `:9749` write `ctx.corp_score`, which doesn't exist (the
   read at the old `:9414` became `check_win()` in step 1.2).
   Score through the normal agenda-scoring path (score area, points, "scored" events) and then
   `check_win()` from 1.2.
@@ -475,7 +490,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 1.1b | Repair the 27 stale tests | done |
 | 1.2 | G7 win-check helper | done |
 | 1.3 | G5 draw function / decking | done |
-| 1.4 | G8 flatline timing | |
+| 1.4 | G8 flatline timing | done |
 | 1.5 | G6 Corp turn order | |
 | 2.1 | G11 seeded RNG | |
 | 2.2 | G12 instance ids | |

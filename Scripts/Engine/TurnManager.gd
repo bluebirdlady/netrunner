@@ -348,9 +348,17 @@ func _corp_discard_to_hand_limit() -> void:
 
 
 func _runner_discard_to_hand_limit() -> void:
+	if ctx.game_over:
+		return
 	var limit: int = ctx.runner_max_hand_size()
+	# Rule 1.7.2b: "The Runner is also flatlined if, at the beginning of their discard
+	# step, their maximum hand size is less than 0." This is the only place it is checked,
+	# so every way of lowering max hand size (core damage, Keeling, a lost bonus) counts,
+	# and raising it again before this step saves the Runner.
 	if limit < 0:
-		# Already flatlined from core damage — nothing to do
+		ctx.send_log("%s is flatlined! (maximum hand size %d at the start of the discard step)" % [
+			ctx.runner_name(), limit])
+		_end_game("corp", "%s was flatlined (maximum hand size below 0)" % ctx.runner_name())
 		return
 	var discarded_records: Array = []
 	while ctx.runner_hand.size() > limit and not ctx.game_over:

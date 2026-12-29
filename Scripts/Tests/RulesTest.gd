@@ -16,6 +16,9 @@ extends Control
 #  12. The Corp's mandatory draw from an empty R&D ends the game, signalled once
 #  13. Runner draws from an empty stack: nothing happens, no loss
 #  14. A game ended by an effect outside a win check is still signalled by run_game
+#  15. Core damage to max hand size -1 mid-turn: the game goes on (rule 1.7.2b)
+#  16. Max hand size -1 at the Runner's discard step: flatlined after the turn's actions
+#  17. Max hand size raised back to 0 before the discard step: no flatline
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -59,6 +62,9 @@ func _on_run_pressed() -> void:
 	_test_mandatory_draw_from_empty_rd()
 	await _test_runner_draw_from_empty_stack()
 	await _test_run_game_signals_effect_ending()
+	await _test_core_damage_below_zero_not_immediate()
+	await _test_hand_size_flatline_at_discard_step()
+	await _test_hand_size_raised_before_discard()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -282,6 +288,55 @@ func _test_run_game_signals_effect_ending() -> void:
 	await tm.run_game(1)
 
 	_expect_eq("game_over signals", signals, [["runner", "Corp had to draw from an empty R&D"]])
+	_log("")
+
+
+func _test_core_damage_below_zero_not_immediate() -> void:
+	_log("[b]Test 15[/b] — 1 core damage at max hand size 0, 3 cards in grip")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.runner_core_damage_taken = 5   # max hand size 0
+	_fill_grip(ctx, 3)
+
+	await tm.interpreter._deal_damage("core", 1, ctx)
+
+	_expect_eq("max hand size", ctx.runner_max_hand_size(), -1)
+	_expect_eq("game_over", ctx.game_over, false)
+	_log("")
+
+
+func _test_hand_size_flatline_at_discard_step() -> void:
+	_log("[b]Test 16[/b] — Runner turn at max hand size -1: 4 clicks, then flatlined")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.runner_core_damage_taken = 6   # max hand size -1
+	_fill_grip(ctx, 2)
+	ctx.runner_credits = 0
+	ctx.runner_decision_maker = _StubRunnerGainCredits.new()
+	var signals: Array = []
+	tm.game_over.connect(func(w: String, _r: String) -> void: signals.append(w))
+
+	await tm._runner_turn()
+
+	_expect_eq("runner_credits (actions ran first)", ctx.runner_credits, 4)
+	_expect_eq("winner", ctx.winner, "corp")
+	_expect_eq("win_reason mentions hand size", "hand size" in ctx.win_reason, true)
+	_expect_eq("game_over signals", signals, ["corp"])
+	_log("")
+
+
+func _test_hand_size_raised_before_discard() -> void:
+	_log("[b]Test 17[/b] — Max hand size -1, raised to 0 before the discard step")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.runner_core_damage_taken = 6   # max hand size -1
+	ctx.runner_hand_size_bonus   = 1   # e.g. a hand-size card installed this turn
+	_fill_grip(ctx, 2)
+
+	await tm._runner_discard_to_hand_limit()
+
+	_expect_eq("game_over", ctx.game_over, false)
+	_expect_eq("grip size after discard", ctx.runner_hand.size(), 0)
 	_log("")
 
 

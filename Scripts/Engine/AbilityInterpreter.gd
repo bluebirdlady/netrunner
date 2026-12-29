@@ -17215,9 +17215,11 @@ func _deal_damage(damage_type: String, amount: int, ctx: GameContext) -> Array:
 		ctx.send_log("%s's maximum hand size permanently reduced to %d (core damage total: %d)." % [
 			ctx.runner_name(), ctx.runner_max_hand_size(), ctx.runner_core_damage_taken
 		])
+		# A maximum hand size below 0 is not an immediate flatline: it is checked at the
+		# beginning of the Runner's discard step (rule 1.7.2b; TurnManager._runner_discard_to_hand_limit).
 		if ctx.runner_max_hand_size() < 0:
-			ctx.send_log("%s is flatlined! (maximum hand size below 0 from core damage)" % ctx.runner_name())
-			ctx.end_game("corp", "%s was flatlined (maximum hand size below 0)" % ctx.runner_name())
+			ctx.send_log("%s's maximum hand size is below 0 — flatlined at their next discard step unless it rises." % \
+				ctx.runner_name())
 		# Midnight Sun: Esâ Afontov — fire event for "first time each turn you suffer core damage".
 		if not ctx.game_over:
 			await ctx.notify_event("runner_suffers_core_damage", {"amount": trashed}, self)
