@@ -435,7 +435,8 @@ func choose_server(allowed_servers: Array, _ctx: GameContext) -> String:
 	return allowed_servers[0] if not allowed_servers.is_empty() else "hq"
 
 
-func choose_card_from_hand(hand: Array, _ctx: GameContext) -> Variant:
+# opts: optional context from the caller, e.g. {"reason": "moon_pool_trash"}.
+func choose_card_from_hand(hand: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
 	return hand[0] if not hand.is_empty() else null
 
 
@@ -447,8 +448,10 @@ func choose_from_heap(candidates: Array, _ctx: GameContext) -> CardRecord:
 	return candidates[0] if not candidates.is_empty() else null
 
 
+# Returns the INDICES of the chosen modes, like every other decision maker; callers
+# index their modes array with the result. Picks the first mode.
 func choose_modes(modes: Array, _max_choices: int, _ctx: GameContext) -> Array:
-	return [modes[0]] if not modes.is_empty() else []
+	return [0] if not modes.is_empty() else []
 
 
 func choose_flip_identity(_ctx: GameContext) -> bool:

@@ -166,20 +166,30 @@ func _corp_turn() -> void:
 	if corp_penalty > 0:
 		ctx.send_log("%s loses %d click(s) this turn (deferred penalty)." % [ctx.corp_name(), corp_penalty])
 
-	# Draw phase: mandatory draw, then start-of-turn events
-	_corp_mandatory_draw()
+	# Draw phase, rule 5.6.1: (a) the Corp gains its clicks (above); (b) a paid ability
+	# window in which the Corp may rez non-ice cards; (c) recurring credits refill and
+	# (d) the turn formally begins, both through the corp_turn_start event; (e) the
+	# mandatory draw. Any step can end the game, so each later step checks first.
 	if not ctx.simulation_mode: emit_signal("turn_started", "corp", ctx.turn_number)
 	ctx.send_log("=== %s Turn %d begins. Credits: %d, Clicks: %d ===" % [
 		ctx.corp_name(), ctx.turn_number, ctx.corp_credits, ctx.corp_clicks
 	])
-	# Fire start-of-turn triggers (assets, upgrades, etc.)
-	await ctx.notify_event("corp_turn_start", {}, interpreter)
-
-	# Pre-click free actions: Corp may rez assets/upgrades as paid abilities before spending clicks.
-	# Handled separately so the click loop only processes click-costing actions.
+	# (b) Rez window: assets and upgrades rezzed as paid abilities before the turn begins,
+	# so their "when your turn begins" abilities fire this turn. Handled here so the
+	# click loop only processes click-costing actions.
 	if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("get_pre_click_rez_actions"):
 		for rez_action in ctx.corp_decision_maker.get_pre_click_rez_actions(ctx):
+			if ctx.game_over:
+				break
 			await _do_rez_card("corp", rez_action as GameAction)
+	# (c, d) Turn begins: start-of-turn triggers (assets, upgrades, identity).
+	if not ctx.game_over:
+		await ctx.notify_event("corp_turn_start", {}, interpreter)
+	# (e) Mandatory draw. From an empty R&D the Corp loses (rule 1.7.2c).
+	if not ctx.game_over:
+		_corp_mandatory_draw()
+	if ctx.game_over:
+		return
 
 	# Action phase
 	while ctx.corp_clicks > 0 and not ctx.game_over:
@@ -263,6 +273,8 @@ func _corp_turn() -> void:
 			if _st2 != null:
 				await _st2.create_timer(CORP_ACTION_PACE_SECS).timeout
 
+	if ctx.game_over:
+		return
 	# Discard phase (Midnight-3 Arcology can skip this once per score)
 	if ctx.corp_skip_discard_step_this_turn:
 		ctx.send_log("%s skips the discard phase this turn (Midnight-3 Arcology)." % ctx.corp_name())

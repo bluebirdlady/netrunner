@@ -303,7 +303,8 @@ func choose_from_search(candidates: Array, _ctx: GameContext) -> CardRecord:
 	return best
 
 
-func choose_card_from_hand(hand: Array, _ctx: GameContext) -> Variant:
+# opts: optional context from the caller, e.g. {"reason": "moon_pool_trash"}.
+func choose_card_from_hand(hand: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
 	var best: Variant = hand[0]
 	var best_cost: int = -1
 	for entry in hand:

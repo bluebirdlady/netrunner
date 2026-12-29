@@ -19,6 +19,10 @@ extends Control
 #  15. Core damage to max hand size -1 mid-turn: the game goes on (rule 1.7.2b)
 #  16. Max hand size -1 at the Runner's discard step: flatlined after the turn's actions
 #  17. Max hand size raised back to 0 before the discard step: no flatline
+#  18. Corp draw phase order (rule 5.6.1): rez window, turn-start triggers, mandatory draw
+#  19. A game that ends in a turn-start trigger runs nothing after it
+#  20. The Runner AI's mode choice is an index: it takes an optional draw (plan step 3.5b)
+#  21. choose_card_from_hand takes (cards, ctx, opts) everywhere (plan step 3.5c)
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -65,6 +69,10 @@ func _on_run_pressed() -> void:
 	await _test_core_damage_below_zero_not_immediate()
 	await _test_hand_size_flatline_at_discard_step()
 	await _test_hand_size_raised_before_discard()
+	await _test_corp_draw_phase_order()
+	await _test_turn_start_ending_stops_turn()
+	await _test_runner_ai_takes_optional_draw()
+	await _test_choose_card_from_hand_with_opts()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -340,6 +348,86 @@ func _test_hand_size_raised_before_discard() -> void:
 	_log("")
 
 
+func _test_corp_draw_phase_order() -> void:
+	_log("[b]Test 18[/b] — Corp draw phase: rez window, then turn-start trigger, then draw")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_deck.append(_agenda("deck_card", 1))
+	ctx.runner_deck.append(_agenda("runner_card", 1))
+	ctx.corp_decision_maker = _StubCorpLogsRezWindow.new()
+	# Stand-in for a "when your turn begins" card: it makes the Runner draw, which logs.
+	ctx.register_listener("corp_turn_start", "test_turn_start_card",
+		{"effects": [{"type": "draw_cards", "params": {"subject": "runner", "amount": 1}}]})
+
+	await tm._corp_turn()
+
+	var rez_at:     int = _log_index(ctx, "REZ WINDOW")
+	var trigger_at: int = _log_index(ctx, "draws 1 card(s)")
+	var draw_at:    int = _log_index(ctx, "draws deck_card")
+	_expect_eq("all three logged", rez_at >= 0 and trigger_at >= 0 and draw_at >= 0, true)
+	_expect_eq("rez window before trigger", rez_at < trigger_at, true)
+	_expect_eq("trigger before mandatory draw", trigger_at < draw_at, true)
+	_log("")
+
+
+func _test_turn_start_ending_stops_turn() -> void:
+	_log("[b]Test 19[/b] — A turn-start trigger ends the game: no draw, no actions")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_deck.append(_agenda("deck_card", 1))
+	var dm := _StubCorpLogsRezWindow.new()
+	ctx.corp_decision_maker = dm
+	ctx.register_listener("corp_turn_start", "test_turn_start_card",
+		{"effects": [{"type": "win_game", "params": {"winner": "runner"}}]})
+
+	await tm._corp_turn()
+
+	_expect_eq("winner", ctx.winner, "runner")
+	_expect_eq("mandatory draw skipped (R&D size)", ctx.corp_deck.size(), 1)
+	_expect_eq("choose_action calls", dm.actions_asked, 0)
+	_log("")
+
+
+func _test_runner_ai_takes_optional_draw() -> void:
+	_log("[b]Test 20[/b] — Runner AI chooses an optional draw (draw_cards_optional)")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.runner_decision_maker = SimRunnerAI.new()
+	ctx.runner_hand.clear()
+	ctx.runner_deck.append(_agenda("stack_card", 1))
+
+	_expect_eq("choose_modes returns indices",
+		ctx.runner_decision_maker.choose_modes([{"label": "Draw"}, {"label": "Pass"}], 1, ctx), [0])
+	await tm.interpreter.execute_trigger({"effects": [{"type": "draw_cards_optional",
+		"params": {"subject": "runner", "amount": 1}}]}, ctx)
+
+	_expect_eq("grip size", ctx.runner_hand.size(), 1)
+	_log("")
+
+
+func _test_choose_card_from_hand_with_opts() -> void:
+	_log("[b]Test 21[/b] — choose_card_from_hand with opts: every decision maker, and Anemone")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	var card := _agenda("hq_card", 1)
+	var hand: Array = [{"card_id": card.id, "card_record": card}]
+	var opts := {"reason": "test"}
+	_expect_eq("CorpTurnAI", ((await CorpTurnAI.new(_ability_registry).choose_card_from_hand(hand, ctx, opts)) as Dictionary).get("card_id"), "hq_card")
+	_expect_eq("CorpHumanBrain", ((await CorpHumanBrain.new().choose_card_from_hand(hand, ctx, opts)) as Dictionary).get("card_id"), "hq_card")
+	_expect_eq("HumanDecisionMaker", ((await HumanDecisionMaker.new().choose_card_from_hand(hand, ctx, opts)) as Dictionary).get("card_id"), "hq_card")
+	_expect_eq("SimRunnerAI", ((await SimRunnerAI.new().choose_card_from_hand(hand, ctx, opts)) as Dictionary).get("card_id"), "hq_card")
+
+	# Engine path: Anemone asks the Corp AI to pick an HQ card with opts.
+	ctx.corp_decision_maker = _CorpAIAcceptsOptional.new(_ability_registry)
+	ctx.corp_hand.append(hand[0])
+	_fill_grip(ctx, 3)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "optional_trash_hq_card_for_damage",
+		"params": {"amount": 2, "damage_type": "net"}}]}, ctx)
+	_expect_eq("Anemone trashed the HQ card", ctx.corp_hand.size(), 0)
+	_expect_eq("Anemone dealt 2 net damage", ctx.runner_hand.size(), 1)
+	_log("")
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 func _make_ctx() -> GameContext:
@@ -355,6 +443,13 @@ func _make_ctx() -> GameContext:
 
 func tm_interpreter(ctx: GameContext) -> AbilityInterpreter:
 	return TurnManager.new(ctx, _ability_registry).interpreter
+
+
+func _log_index(ctx: GameContext, needle: String) -> int:
+	for i in ctx.event_log.size():
+		if needle in (ctx.event_log[i] as String):
+			return i
+	return -1
 
 
 func _agenda(id: String, points: int) -> CardRecord:
@@ -392,6 +487,21 @@ func _log(text: String) -> void:
 
 
 # ── Stubs ─────────────────────────────────────────────────────────────────────
+
+class _CorpAIAcceptsOptional extends CorpTurnAI:
+	func choose_optional_ability(_prompt: String, _ctx: GameContext) -> bool:
+		return true
+
+
+class _StubCorpLogsRezWindow:
+	var actions_asked: int = 0
+	func get_pre_click_rez_actions(ctx: GameContext) -> Array:
+		ctx.send_log("REZ WINDOW")
+		return []
+	func choose_action(_ctx: GameContext) -> GameAction:
+		actions_asked += 1
+		return null   # end the action phase
+
 
 class _StubRunnerGainCredits:
 	func choose_action(_ctx: GameContext) -> GameAction:

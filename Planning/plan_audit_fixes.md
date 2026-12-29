@@ -188,9 +188,40 @@ present before 1.1:
 - **Test:** a turn-start trigger fires before the mandatory draw.
 - Also stop a turn's remaining steps once the game has ended mid-turn (found in step 1.3:
   the Corp rezzed a card after decking). **Test:** nothing runs after a turn-start ending.
+- **Result (2026-12-29):** done. Suite: 266 passed, 0 failed, 4 known failures.
+  - Rule 5.6.1, verbatim: (a) "The Corp gains their allotted clicks", (b) "A paid ability
+    window occurs, in which players may use paid abilities, the Corp may rez non-ice cards, and
+    the Corp may score agendas", (c) "The Corp's recurring credits (recurring) refill", (d) "The
+    Corp's turn formally begins", (e) "The Corp performs their mandatory draw."
+  - `_corp_turn` now runs these steps in order: the pre-click rez window, then
+    `corp_turn_start` (where recurring credits and turn-begins abilities fire), then the
+    mandatory draw. It used to draw first and rez last. Each step checks `game_over` first,
+    and the turn returns before the action and discard phases once the game has ended.
+  - The Runner's turn already stopped at a game over: the action loop and both end-of-turn
+    steps check for it.
+  - Not covered: rule 5.7.1 also gives the Corp rez windows at the start of the Runner's
+    turn (b and e). The engine has none, so the Corp can rez non-ice cards then only through
+    run windows. This is an AI-capability gap rather than a wrong result. Revisit with 6.3.
+  - RulesTest tests 18-19: the draw phase order (logged rez window, then trigger, then draw),
+    and a turn-start ending that skips the mandatory draw and the action phase.
 
 **Phase 1 gate:** headless suite green; a 20-game batch completes with no empty-grip endings and
 no script errors in the log.
+
+**Phase 1 gate check (2026-12-29):** the suite is green (266 passed, 4 known failures), and the
+20-game batch had no empty-grip endings and recorded a result for every game. Runner 17, Corp 3.
+Endings: 12 Runner agenda points, 5 Corp decking, 3 damage flatlines. The "no script errors"
+condition is **not met**: there were 10 errors, all from step 3.5b (`SimRunnerAI.choose_modes`,
+`AbilityInterpreter.gd:1063`, Lat matchup). Earlier batches also showed 3.5c and 3.1 errors,
+which didn't come up in this run.
+After 3.5b was fixed, a rerun had no 3.5b errors but 2 from 3.5c, so the condition is still
+not met.
+After 3.5c was also fixed: **gate met.** The suite is green (274 passed, 4 known failures),
+and the 20-game batch had no empty-grip endings, a result for every game and **no script
+errors**. Runner 15, Corp 5. Endings: 11 Runner agenda points, 4 Corp decking (all HB vs Lat),
+4 Corp agenda points, 1 damage flatline. No three-argument path (Moon Pool, Ob, ...) came up in
+this batch, so 3.5c is covered by RulesTest test 21. The step 3.1 crash (Big Deal) also didn't
+come up, and it can still appear until 3.1 is done.
 
 ---
 
@@ -288,6 +319,16 @@ no script errors in the log.
   the Runner AI never takes optional draws (Lat: Ethical Freelancer, Calvin B4L3Y, Flywheel,
   Lilypad and others). It showed up 12 times in 4 Lat games. Return indices and check the other
   `choose_modes` callers.
+- **Result (2026-12-29, pulled forward to clear the Phase 1 gate):** done. Suite: 268 passed,
+  0 failed, 4 known failures.
+  - `SimRunnerAI.choose_modes` returns `[0]` (an index) instead of `[modes[0]]`.
+  - Bahia Bands (`run_with_choose_n_effects`) was the only caller that treated the result as
+    mode dictionaries. It only worked with the buggy Runner AI and would have broken with the
+    human player's index answers. It now maps indices to options.
+  - RulesTest test 20: the Runner AI returns indices and takes a `draw_cards_optional` draw.
+  - Gate batch rerun, 20 games: no 3.5b errors (there were 10 before). Corp 9, Runner 11.
+    Endings: 7 Runner agenda points, 4 Corp decking, 7 Corp agenda points, 2 damage flatlines.
+    2 errors from 3.5c (Moon Pool) remain.
 
 ### 3.5c `choose_card_from_hand` called with three arguments
 
@@ -297,6 +338,16 @@ no script errors in the log.
   the effect stops partway. Found in step 1.2's self-play. The other 52 call sites pass two.
 - Give the implementations an optional `opts` argument (or make the 12 calls pass two), and add
   a test that runs one of the 12 effects with each decision maker.
+- **Result (2026-12-29, pulled forward to clear the Phase 1 gate):** done. Suite: 274 passed,
+  0 failed, 4 known failures.
+  - The signature is now `choose_card_from_hand(cards, ctx, opts = {})` in CorpTurnAI (which
+    CorpTurnAI_Strategic and CorpTurnAI_MCTS inherit), CorpHumanBrain, HumanDecisionMaker and
+    SimRunnerAI. The 12 calls now pass `(cards, ctx, {"reason": ...})`, and the 52 two-argument
+    calls are unchanged.
+  - The implementations still ignore `opts`. Moon Pool and Anemone trash a card with the same
+    pick an install would use. Using `reason` to choose well is AI work for Phase 4.
+  - RulesTest test 21: each decision maker accepts `opts`, and Anemone runs with the Corp AI's
+    real card choice.
 
 ### 3.6 Coverage CSVs tell the truth
 
@@ -491,7 +542,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 1.2 | G7 win-check helper | done |
 | 1.3 | G5 draw function / decking | done |
 | 1.4 | G8 flatline timing | done |
-| 1.5 | G6 Corp turn order | |
+| 1.5 | G6 Corp turn order | done |
 | 2.1 | G11 seeded RNG | |
 | 2.2 | G12 instance ids | |
 | 2.3 | G10 clone completeness | |
@@ -502,8 +553,8 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.3 | G3 missing handlers | |
 | 3.4 | G4 discard await | |
 | 3.5 | G9 undeclared signals | |
-| 3.5b | Runner AI `choose_modes` type | |
-| 3.5c | `choose_card_from_hand` arity | |
+| 3.5b | Runner AI `choose_modes` type | done |
+| 3.5c | `choose_card_from_hand` arity | done |
 | 3.6 | Coverage CSVs | |
 | 4.1 | Evaluation probe | |
 | 4.2 | A1 scoring value | |

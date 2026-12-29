@@ -3649,15 +3649,19 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 			# Run succeeded: runner picks N options.
 			ctx.send_log("[Bahia Bands] Run successful! %s chooses %d option(s)." % [ctx.runner_name(), rwcn_choose])
-			var rwcn_chosen_modes: Array = []
+			# choose_modes returns indices into rwcn_options.
+			var rwcn_chosen_indices: Array = []
 			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_modes"):
-				rwcn_chosen_modes = await ctx.runner_decision_maker.choose_modes(rwcn_options, rwcn_choose, ctx)
+				rwcn_chosen_indices = await ctx.runner_decision_maker.choose_modes(rwcn_options, rwcn_choose, ctx)
 			else:
 				# Fallback: take first N options.
 				for _rwcn_i in range(mini(rwcn_choose, rwcn_options.size())):
-					rwcn_chosen_modes.append(rwcn_options[_rwcn_i])
+					rwcn_chosen_indices.append(_rwcn_i)
 
-			for rwcn_mode in rwcn_chosen_modes:
+			for rwcn_idx in rwcn_chosen_indices:
+				if not (rwcn_idx is int) or rwcn_idx < 0 or rwcn_idx >= rwcn_options.size():
+					continue
+				var rwcn_mode: Dictionary = rwcn_options[rwcn_idx] as Dictionary
 				var rwcn_sub_effect: Dictionary = (rwcn_mode as Dictionary).get("effect", {}) as Dictionary
 				if rwcn_sub_effect.is_empty():
 					continue
@@ -8342,7 +8346,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				# Reuse choose_card_from_hand with the candidates list
 				var ob_chosen_entry = await ctx.corp_decision_maker.choose_card_from_hand(
 					ob_candidates.map(func(cr): return {"card_id": (cr as CardRecord).id, "card_record": cr}),
-					{"reason": "ob_search"}, ctx)
+					ctx, {"reason": "ob_search"})
 				if ob_chosen_entry != null:
 					ob_chosen = (ob_chosen_entry as Dictionary).get("card_record", null)
 			if ob_chosen == null:
@@ -8468,7 +8472,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var srif_entries: Array = srif_candidates.map(
 					func(cr: CardRecord): return {"card_id": cr.id, "card_record": cr})
 				var srif_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-					srif_entries, {"reason": "eminent_domain_search"}, ctx)
+					srif_entries, ctx, {"reason": "eminent_domain_search"})
 				if srif_entry != null:
 					srif_chosen = (srif_entry as Dictionary).get("card_record", null)
 			if srif_chosen == null:
@@ -8713,7 +8717,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var srih_entries: Array = srih_ice_cards.map(
 					func(cr): return {"card_id": (cr as CardRecord).id, "card_record": cr})
 				var srih_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-					srih_entries, {"reason": "wave_search"}, ctx)
+					srih_entries, ctx, {"reason": "wave_search"})
 				if srih_entry != null:
 					srih_chosen = (srih_entry as Dictionary).get("card_record", null)
 			if srih_chosen == null:
@@ -8825,7 +8829,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					var dd_entries: Array = dd_available.map(
 						func(cr: CardRecord): return {"card_id": cr.id, "card_record": cr})
 					var dd_chosen_entry = await ctx.runner_decision_maker.choose_card_from_hand(
-						dd_entries, {"reason": "deep_dive_access"}, ctx)
+						dd_entries, ctx, {"reason": "deep_dive_access"})
 					if dd_chosen_entry != null:
 						dd_chosen_cr = (dd_chosen_entry as Dictionary).get("card_record", null)
 				if dd_chosen_cr == null:
@@ -8956,7 +8960,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 								var itd_prog_entries: Array = itd_progs.map(
 									func(cr: CardRecord): return {"card_id": cr.id, "card_record": cr})
 								var itd_prog_entry = await ctx.runner_decision_maker.choose_card_from_hand(
-									itd_prog_entries, {"reason": "into_the_depths_search"}, ctx)
+									itd_prog_entries, ctx, {"reason": "into_the_depths_search"})
 								if itd_prog_entry != null:
 									itd_prog = (itd_prog_entry as Dictionary).get("card_record", null)
 							if itd_prog == null:
@@ -9028,7 +9032,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var mit_chosen_entry: Variant = null
 				if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
 					mit_chosen_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-						ctx.corp_hand, {"reason": "mitosis_install"}, ctx)
+						ctx.corp_hand, ctx, {"reason": "mitosis_install"})
 				else:
 					# AI: prefer to install agendas (to be close to scoring), else first card
 					for mit_h_any in ctx.corp_hand:
@@ -9196,7 +9200,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var to_entries: Array = to_candidates.map(
 					func(cr: CardRecord): return {"card_id": cr.id, "card_record": cr})
 				var to_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-					to_entries, {"reason": "trust_operation_install"}, ctx)
+					to_entries, ctx, {"reason": "trust_operation_install"})
 				if to_entry != null:
 					to_chosen = (to_entry as Dictionary).get("card_record", null)
 			if to_chosen == null:
@@ -9486,7 +9490,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			var ru_chosen_entry: Variant = null
 			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_card_from_hand"):
 				ru_chosen_entry = await ctx.runner_decision_maker.choose_card_from_hand(
-					ru_candidates, {"reason": "rigging_up"}, ctx)
+					ru_candidates, ctx, {"reason": "rigging_up"})
 			else:
 				ru_chosen_entry = ru_candidates[0]
 			if ru_chosen_entry == null:
@@ -9578,7 +9582,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			var anem_target_entry: Variant = null
 			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
 				anem_target_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-					ctx.corp_hand, {"reason": "anemone_trash"}, ctx)
+					ctx.corp_hand, ctx, {"reason": "anemone_trash"})
 			else:
 				anem_target_entry = ctx.corp_hand[0]
 			if anem_target_entry == null:
@@ -9647,7 +9651,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var mp_hq_entry: Variant = null
 				if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
 					mp_hq_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-						ctx.corp_hand, {"reason": "moon_pool_trash"}, ctx)
+						ctx.corp_hand, ctx, {"reason": "moon_pool_trash"})
 				else:
 					mp_hq_entry = ctx.corp_hand[0]
 				if mp_hq_entry == null:
@@ -9683,7 +9687,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					var mp_reveal_entries: Array = mp_facedown.map(
 						func(cr: CardRecord): return {"card_id": cr.id, "card_record": cr})
 					var mp_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-						mp_reveal_entries, {"reason": "moon_pool_reveal"}, ctx)
+						mp_reveal_entries, ctx, {"reason": "moon_pool_reveal"})
 					if mp_entry != null:
 						mp_revealed = (mp_entry as Dictionary).get("card_record", null)
 				if mp_revealed == null:
@@ -9737,7 +9741,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var rsa_entries: Array = rsa_agendas.map(
 					func(cr: CardRecord): return {"card_id": cr.id, "card_record": cr})
 				var rsa_entry = await ctx.corp_decision_maker.choose_card_from_hand(
-					rsa_entries, {"reason": "regenesis_score"}, ctx)
+					rsa_entries, ctx, {"reason": "regenesis_score"})
 				if rsa_entry != null:
 					rsa_chosen = (rsa_entry as Dictionary).get("card_record", null)
 			if rsa_chosen == null:

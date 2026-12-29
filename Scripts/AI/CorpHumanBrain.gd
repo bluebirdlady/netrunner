@@ -87,7 +87,8 @@ func choose_server(allowed: Array, _ctx: GameContext) -> String:
 	return allowed[0] if not allowed.is_empty() else ""
 
 
-func choose_card_from_hand(hand: Array, _ctx: GameContext) -> Variant:
+# opts: optional context from the caller, e.g. {"reason": "moon_pool_trash"}.
+func choose_card_from_hand(hand: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
 	if choose_card_from_hand_proxy.is_valid():
 		return await choose_card_from_hand_proxy.call(hand)
 	return hand[0] if not hand.is_empty() else null
