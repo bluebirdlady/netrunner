@@ -23,6 +23,8 @@ extends Control
 #  19. A game that ends in a turn-start trigger runs nothing after it
 #  20. The Runner AI's mode choice is an index: it takes an optional draw (plan step 3.5b)
 #  21. choose_card_from_hand takes (cards, ctx, opts) everywhere (plan step 3.5c)
+#  22. The same seed gives the same shuffles and random picks (plan step 2.1)
+#  23. A simulation clone doesn't advance the game's rng, and clones get distinct seeds
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -73,6 +75,8 @@ func _on_run_pressed() -> void:
 	await _test_turn_start_ending_stops_turn()
 	await _test_runner_ai_takes_optional_draw()
 	await _test_choose_card_from_hand_with_opts()
+	_test_seed_replays_randomness()
+	_test_sim_clone_leaves_game_rng_alone()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -425,6 +429,42 @@ func _test_choose_card_from_hand_with_opts() -> void:
 		"params": {"amount": 2, "damage_type": "net"}}]}, ctx)
 	_expect_eq("Anemone trashed the HQ card", ctx.corp_hand.size(), 0)
 	_expect_eq("Anemone dealt 2 net damage", ctx.runner_hand.size(), 1)
+	_log("")
+
+
+func _test_seed_replays_randomness() -> void:
+	_log("[b]Test 22[/b] — Seed 4242 twice: same shuffle and picks; seed 777 differs")
+	var runs: Array = []
+	for seed_value in [4242, 4242, 777]:
+		var ctx := _make_ctx()
+		ctx.seed_rng(seed_value)
+		var deck: Array = []
+		for i in 20:
+			deck.append(i)
+		ctx.shuffle(deck)
+		runs.append([deck, ctx.rng.randi() % 100, ctx.rng.randf()])
+	_expect_eq("seed 4242 replays", runs[0] == runs[1], true)
+	_expect_eq("seed 777 differs", runs[0] == runs[2], false)
+	var sorted_deck: Array = (runs[0][0] as Array).duplicate()
+	sorted_deck.sort()
+	_expect_eq("shuffle keeps every card", sorted_deck, range(20))
+	_log("")
+
+
+func _test_sim_clone_leaves_game_rng_alone() -> void:
+	_log("[b]Test 23[/b] — clone_for_sim between two draws from the game rng")
+	var a := _make_ctx()
+	var b := _make_ctx()
+	a.seed_rng(99)
+	b.seed_rng(99)
+	var a_first: int = a.rng.randi()
+	var b_first: int = b.rng.randi()
+	var clone_1 := a.clone_for_sim()   # only a is cloned
+	var clone_2 := a.clone_for_sim()
+	clone_1.rng.randi()                # searching in a clone
+	_expect_eq("game rng unaffected by cloning", [a_first, a.rng.randi()], [b_first, b.rng.randi()])
+	_expect_eq("clones get distinct seeds", clone_1.rng_seed != clone_2.rng_seed, true)
+	_expect_eq("clones differ from the game seed", clone_1.rng_seed != a.rng_seed, true)
 	_log("")
 
 

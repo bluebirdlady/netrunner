@@ -18,6 +18,11 @@ extends Node
 #   --runner-identity <card_id>    override Runner identity card
 #   --runner-deck    <id,id,...>   override Runner deck (comma-separated card IDs)
 #
+# Reproducibility:
+#   --seed <N>       game i of the run uses seed N + i (single game: N). Without it a
+#                    random base seed is chosen and printed, so any game can be replayed
+#                    with --seed <its seed> --batch 1. --seed-base is an alias.
+#
 # Corp AI (CorpTurnAI_MCTS) vs Runner AI (SimRunnerAI campaign mode).
 # Both AIs are synchronous, so the game runs at maximum speed.
 # In single-game mode every action is printed; in batch mode only results are.
@@ -78,6 +83,8 @@ var _batch_mode:    bool  = false
 var _batch_verbose: bool  = false
 var _batch_total:   int   = 1
 var _weights:       Dictionary = {}   # optional weight overrides from --weights <json>
+var _seed_base:     int   = -1         # --seed / --seed-base; -1 = pick one at random
+var _game_seed:     int   = 0          # seed of the game being played
 var _batch_index:   int   = 0
 var _batch_results: Array = []   # Array of {winner, reason, turns, actions}
 
@@ -145,7 +152,15 @@ func _ready() -> void:
 				if i + 1 < args.size():
 					_load_weights(args[i + 1] as String)
 					i += 1
+			"--seed", "--seed-base":
+				if i + 1 < args.size():
+					_seed_base = maxi(0, int(args[i + 1] as String))
+					i += 1
 		i += 1
+
+	if _seed_base < 0:
+		_seed_base = randi() % 1000000000   # Godot seeds the global generator randomly at startup
+	print("SelfPlayRunner: seed base %d (replay game i with --seed <base + i - 1> --batch 1)" % _seed_base)
 
 	if _batch_mode:
 		await _run_batch()
@@ -235,11 +250,12 @@ func _run_batch() -> void:
 		await _run_game_with_registry(ab)
 		_batch_results.append(_game_result)
 		var r: Dictionary = _game_result
-		print("  [%3d/%3d]  %-8s  %-32s  %2d turns" % [
+		print("  [%3d/%3d]  %-8s  %-32s  %2d turns  seed %d" % [
 			i + 1, _batch_total,
 			(r.get("winner", "?") as String).to_upper(),
 			r.get("reason", ""),
 			r.get("turns",  0),
+			r.get("seed",   _game_seed),
 		])
 
 	_print_batch_summary()
@@ -294,6 +310,11 @@ func _run_game() -> void:
 
 func _run_game_with_registry(ab: AbilityRegistry) -> void:
 	_ctx = GameContext.new()
+	# Plan step 2.1: game randomness from the context's rng; AI randomness from the
+	# global generator, reseeded per game so the AI's choices replay too.
+	_game_seed = _seed_base + _batch_index
+	_ctx.seed_rng(_game_seed)
+	seed(hash(["ai", _game_seed]))
 	_ctx.corp_credits   = 5
 	_ctx.runner_credits = 5
 	_ctx.corp_clicks    = 3
@@ -319,8 +340,8 @@ func _run_game_with_registry(ab: AbilityRegistry) -> void:
 
 	_load_deck(_corp_deck_ids,   _ctx.corp_deck)
 	_load_deck(_runner_deck_ids, _ctx.runner_deck)
-	_ctx.corp_deck.shuffle()
-	_ctx.runner_deck.shuffle()
+	_ctx.shuffle(_ctx.corp_deck)
+	_ctx.shuffle(_ctx.runner_deck)
 
 	for _i in range(5):
 		if not _ctx.corp_deck.is_empty():
@@ -390,6 +411,7 @@ func _run_game_with_registry(ab: AbilityRegistry) -> void:
 			"winner": "draw",
 			"reason": "turn limit (%d turns)" % MAX_TURNS,
 			"turns":  _turn_count,
+			"seed":   _game_seed,
 			"actions": _action_count,
 		}
 
@@ -430,6 +452,7 @@ func _wire_logging(tm: TurnManager) -> void:
 			"winner":  winner,
 			"reason":  reason,
 			"turns":   _turn_count,
+			"seed":    _game_seed,
 			"actions": _action_count,
 		}
 		if not verbose:
@@ -567,7 +590,7 @@ func _mulligan_corp() -> void:
 		if rec:
 			_ctx.corp_deck.append(rec)
 	_ctx.corp_hand.clear()
-	_ctx.corp_deck.shuffle()
+	_ctx.shuffle(_ctx.corp_deck)
 	for _i in range(5):
 		if not _ctx.corp_deck.is_empty():
 			var c: CardRecord = _ctx.corp_deck.pop_front()
@@ -580,7 +603,7 @@ func _mulligan_runner() -> void:
 		if rec:
 			_ctx.runner_deck.append(rec)
 	_ctx.runner_hand.clear()
-	_ctx.runner_deck.shuffle()
+	_ctx.shuffle(_ctx.runner_deck)
 	for _i in range(5):
 		if not _ctx.runner_deck.is_empty():
 			var c: CardRecord = _ctx.runner_deck.pop_front()

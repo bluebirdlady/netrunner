@@ -791,7 +791,7 @@ func _resolve_target(target_spec: Dictionary, ctx: GameContext) -> Variant:
 
 	# Random selection (e.g. HQ access)
 	if params.get("random", false):
-		return candidates[randi() % candidates.size()]
+		return candidates[ctx.rng.randi() % candidates.size()]
 
 	# Ask the decision maker to choose
 	var decision_maker: Object = ctx.corp_decision_maker if ctx.active_player == "corp" else ctx.runner_decision_maker
@@ -1361,7 +1361,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 		"stargate_run":
 			# Stargate: [click]: Run R&D. If successful, instead of breaching R&D,
 			# reveal the top 3 cards of R&D and trash 1 of them.
-			var sg_lid: String = "stargate_%d" % randi()
+			var sg_lid: String = "stargate_%d" % ctx.rng.randi()
 			ctx.register_listener("successful_run", sg_lid, {
 				"effects": [{"type": "set_substitute_breach_effect",
 					"params": {"effects": [{"type": "reveal_top_rd_n_trash_1", "params": {"amount": 3}}]}}]
@@ -1429,7 +1429,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				if ctx.runner_hand.is_empty():
 					ctx.send_log("Hyoubu Institute: %s's grip is empty — nothing to reveal." % ctx.runner_name())
 				else:
-					var hyo_idx: int = randi() % ctx.runner_hand.size()
+					var hyo_idx: int = ctx.rng.randi() % ctx.runner_hand.size()
 					var hyo_entry: Dictionary = ctx.runner_hand[hyo_idx] as Dictionary
 					var hyo_rec: CardRecord = hyo_entry.get("card_record", null) as CardRecord
 					ctx.send_log("Hyoubu Institute: reveals 1 random card from %s's grip — %s." % \
@@ -1918,7 +1918,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if khrun_rsm == null:
 				push_error("AbilityInterpreter: khusyuk_run — no run_state_machine")
 				return
-			var khrun_lid: String = "khusyuk_%d" % randi()
+			var khrun_lid: String = "khusyuk_%d" % ctx.rng.randi()
 			ctx.register_listener("successful_run", khrun_lid, {
 				"effects": [{"type": "set_substitute_breach_effect",
 					"params": {"effects": [{"type": "khusyuk_breach"}]}}]
@@ -1999,7 +1999,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 							{"agenda_id": khb_accessed.id, "agenda_points": khb_accessed.agenda_points}, self)
 						ctx.check_win()
 			ctx.send_log("Khusyuk: Corp shuffles set-aside cards into R&D.")
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 
 		"ahbp_resolve":
 			# Always Have a Backup Plan: run any server. If unsuccessful, may run again;
@@ -2016,7 +2016,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_server"):
 				ahbp_server = await ctx.runner_decision_maker.choose_server(ahbp_allowed, ctx)
 			# Register encounter_ice listener to track the last ice encountered
-			var ahbp_lid: String = "ahbp_%d" % randi()
+			var ahbp_lid: String = "ahbp_%d" % ctx.rng.randi()
 			ctx.register_listener("encounter_ice", ahbp_lid, {
 				"effects": [{"type": "ahbp_track_last_ice"}]
 			})
@@ -2085,7 +2085,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					if da_cr != null and da_cr.id == "direct_access":
 						ctx.runner_discard.remove_at(da_i)
 						ctx.runner_deck.append(da_cr)
-						ctx.runner_deck.shuffle()
+						ctx.shuffle(ctx.runner_deck)
 						ctx.send_log("Direct Access: shuffled back into %s's stack." % ctx.runner_name())
 						break
 
@@ -2494,7 +2494,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					else:
 						ctx.send_log("%s takes a card from their deck." % ctx.player_name(subject))
 					# Shuffle the deck after searching
-					deck.shuffle()
+					ctx.shuffle(deck)
 					ctx.send_log("%s's deck is shuffled." % ctx.player_name(subject))
 
 					# Optional install after search (e.g. Mutual Favor: install if successful run this turn)
@@ -2564,7 +2564,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					chosen_entry = hand[0]
 				if chosen_entry != null:
 					hand.erase(chosen_entry)
-					var insert_pos: int = randi() % (deck.size() + 1)
+					var insert_pos: int = ctx.rng.randi() % (deck.size() + 1)
 					deck.insert(insert_pos, (chosen_entry as Dictionary).get("card_record", null))
 					var r: CardRecord = (chosen_entry as Dictionary).get("card_record", null)
 					ctx.send_log("%s shuffles %s back into their deck." % [
@@ -2615,7 +2615,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 			# Register a one-shot successful_run listener that sets the redirect fields.
 			# Uses a unique listener ID so cleanup is precise.
-			var rwbr_lid := "breach_redir_%s" % str(randi())
+			var rwbr_lid := "breach_redir_%s" % str(ctx.rng.randi())
 			ctx.register_listener("successful_run", rwbr_lid, {
 				"effects": [
 					{
@@ -2655,7 +2655,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# 2. Register one-shot successful_run listener to redirect breach to R&D.
 			# Threat 3: add +1 extra access on the redirected R&D breach.
 			var eru_extra: int = 1 if ctx.threat_level() >= 3 else 0
-			var eru_lid := "eru_redir_%s" % str(randi())
+			var eru_lid := "eru_redir_%s" % str(ctx.rng.randi())
 			ctx.register_listener("successful_run", eru_lid, {
 				"effects": [{
 					"type": "set_breach_redirect",
@@ -3554,7 +3554,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				for card in chosen:
 					ctx.corp_discard.erase(card)
 					ctx.corp_deck.append(card)
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				ctx.send_log("Spin Doctor: shuffled %d card(s) from Archives into R&D." % chosen.size())
 
 		# ── Malapert Data Vault: peek top of R&D; add to HQ if agenda/operation ──
@@ -3761,7 +3761,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# params: { amount: int }
 			var dgts_amount: int = params.get("amount", 2)
 			var dgts_hand: Array = ctx.runner_hand.duplicate()
-			dgts_hand.shuffle()
+			ctx.shuffle(dgts_hand)
 			var dgts_count: int = mini(dgts_amount, dgts_hand.size())
 			for i in range(dgts_count):
 				var dgts_entry: Dictionary = dgts_hand[i] as Dictionary
@@ -3856,7 +3856,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			var srsa_record: CardRecord = srsa_cr if srsa_cr != null else srsa_ic.card_record
 			if srsa_record != null:
 				ctx.corp_deck.append(srsa_record)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			ctx.send_log("[Oracle Thinktank] Corp shuffles Oracle Thinktank back into R&D.")
 
 		"epiphany_analytica_install_from_rd":
@@ -3901,7 +3901,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if ea_server == null:
 				ctx.send_log("[Epiphany Analytica] Server not found — returning card to R&D.")
 				ctx.corp_deck.append(ea_chosen)
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			# Pay install cost (normal, per rulings)
 			var ea_install_cost: int = maxi(0, ea_chosen.cost if ea_chosen.cost >= 0 else 0)
@@ -3912,7 +3912,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.send_log("[Epiphany Analytica] Corp cannot afford install cost %d (has %d) — card returned to R&D." % [
 					ea_install_cost, ctx.corp_credits])
 				ctx.corp_deck.append(ea_chosen)
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			ctx.corp_credits -= ea_install_cost
 			# Install the card (unrezzed, unless Corp rezzes separately)
@@ -3967,7 +3967,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				for card in chosen_cards:
 					s_discard.erase(card)
 					s_deck.append(card)
-				s_deck.shuffle()
+				ctx.shuffle(s_deck)
 				var gained: int = chosen_cards.size()
 				if gained > 0:
 					ctx.set_credits(subject, ctx.get_credits(subject) + gained)
@@ -4585,7 +4585,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# Trash up to 2 random HQ cards
 			var hpr_trashed: int = 0
 			while hpr_trashed < 2 and not ctx.corp_hand.is_empty():
-				var hpr_idx: int = randi() % ctx.corp_hand.size()
+				var hpr_idx: int = ctx.rng.randi() % ctx.corp_hand.size()
 				var hpr_entry: Dictionary = ctx.corp_hand[hpr_idx] as Dictionary
 				var hpr_r: CardRecord = hpr_entry.get("card_record", null) as CardRecord
 				ctx.corp_hand.remove_at(hpr_idx)
@@ -5070,7 +5070,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					srtt_candidates.append(srtt_record)
 			if srtt_candidates.is_empty():
 				ctx.send_log("%s searches R&D but finds no matching card — R&D is shuffled." % ctx.corp_name())
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			var srtt_dm: Object = ctx.corp_decision_maker
 			var srtt_chosen: CardRecord = null
@@ -5079,10 +5079,10 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			else:
 				srtt_chosen = srtt_candidates[0]
 			if srtt_chosen == null:
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			ctx.corp_deck.erase(srtt_chosen)
-			ctx.corp_deck.shuffle()         # shuffle the remaining deck first
+			ctx.shuffle(ctx.corp_deck)         # shuffle the remaining deck first
 			ctx.corp_deck.push_front(srtt_chosen)  # then place chosen card on top
 			ctx.send_log("%s searches R&D and places %s on top of R&D." % [
 				ctx.corp_name(), srtt_chosen.title
@@ -5105,7 +5105,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					srif_candidates.append(srif_record)
 			if srif_candidates.is_empty():
 				ctx.send_log("%s searches R&D but finds no installable card — R&D is shuffled." % ctx.corp_name())
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			var srif_dm: Object = ctx.corp_decision_maker
 			var srif_chosen: CardRecord = null
@@ -5114,10 +5114,10 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			else:
 				srif_chosen = srif_candidates[0]
 			if srif_chosen == null:
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			ctx.corp_deck.erase(srif_chosen)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			var srif_zone: String = "ice" if srif_chosen.is_ice() else "root"
 			var srif_server: Server = ctx.create_remote_server()
 			var srif_installed := _install_corp_card(srif_chosen, srif_server, srif_zone, false)
@@ -5648,7 +5648,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			else:
 				ctx.corp_discard.erase(shoa_record)
 			# Insert at a random position in R&D (shuffle effect)
-			var shoa_pos: int = randi() % (ctx.corp_deck.size() + 1)
+			var shoa_pos: int = ctx.rng.randi() % (ctx.corp_deck.size() + 1)
 			ctx.corp_deck.insert(shoa_pos, shoa_record)
 			ctx.send_log("%s shuffles %s from %s into R&D." % [
 				ctx.corp_name(), shoa_record.title, "HQ" if shoa_zone == "hq" else "Archives"])
@@ -6051,7 +6051,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					srdi_ice_cards.append(srdi_cr)
 			if srdi_ice_cards.is_empty():
 				ctx.send_log("[Tucana] No ice found in R&D — R&D shuffled.")
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 
 			# Corp chooses which ice to fetch (or declines).
@@ -6060,7 +6060,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				srdi_chosen = await srdi_cdm.choose_from_search(srdi_ice_cards, ctx)
 			else:
 				srdi_chosen = srdi_ice_cards[0] as CardRecord
-			ctx.corp_deck.shuffle()   # always shuffle, even if declining
+			ctx.shuffle(ctx.corp_deck)   # always shuffle, even if declining
 			if srdi_chosen == null:
 				ctx.send_log("[Tucana] Corp declines to install.")
 				return
@@ -6269,7 +6269,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if bm_choose:
 				var bm_record: CardRecord = ctx.runner_discard[bm_discard_idx] as CardRecord
 				ctx.runner_discard.remove_at(bm_discard_idx)
-				var bm_insert: int = randi() % (ctx.runner_deck.size() + 1)
+				var bm_insert: int = ctx.rng.randi() % (ctx.runner_deck.size() + 1)
 				ctx.runner_deck.insert(bm_insert, bm_record)
 				ctx.send_log("%s shuffles %s from their heap into their stack." % [
 					ctx.runner_name(), bm_record.title
@@ -6791,7 +6791,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ctx.runner_mark_server.to_upper())
 				return
 			var mark_centrals := ["hq", "rd", "archives"]
-			ctx.runner_mark_server = mark_centrals[randi() % mark_centrals.size()]
+			ctx.runner_mark_server = mark_centrals[ctx.rng.randi() % mark_centrals.size()]
 			ctx.send_log("[Mark] %s identifies mark: %s." % [
 				ctx.runner_name(), ctx.runner_mark_server.to_upper()])
 
@@ -6969,7 +6969,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				gl_chosen = gl_ops[0] as CardRecord
 			ctx.corp_deck.erase(gl_chosen)
 			# Shuffle R&D
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			ctx.corp_hand.append({"card_id": gl_chosen.id, "card_record": gl_chosen})
 			ctx.send_log("[Gaslight] Searches R&D — adds %s to HQ. R&D shuffled." % gl_chosen.title)
 
@@ -7329,7 +7329,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# Shuffle all set-aside cards back into stack
 			for soi_back in soi_aside:
 				ctx.runner_deck.append(soi_back)
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("[Spark] Set-aside card(s) shuffled back into stack.")
 
 		# ── Parhelion: Asmund Pudlat ──────────────────────────────────────────────
@@ -7383,7 +7383,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 						ctx.runner_deck.erase(asp_pick)
 						asp_self.faceup_hosted_cards.append(asp_pick)
 						ctx.send_log("[Asmund] Hosts %s faceup." % (asp_pick as CardRecord).title)
-					ctx.runner_deck.shuffle()
+					ctx.shuffle(ctx.runner_deck)
 					ctx.send_log("[Asmund] Stack shuffled.")
 
 		# ── Parhelion: Nga sabotage trigger ──────────────────────────────────────
@@ -7450,7 +7450,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 								wt_search_candidates.append(wt_card)
 						if wt_search_candidates.is_empty():
 							ctx.send_log("[World Tree] No %s cards in stack." % wt_type)
-							ctx.runner_deck.shuffle()
+							ctx.shuffle(ctx.runner_deck)
 						else:
 							var wt_chosen_cr: CardRecord = null
 							if ctx.runner_decision_maker != null and \
@@ -7460,7 +7460,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 							if wt_chosen_cr == null:
 								wt_chosen_cr = wt_search_candidates[0] as CardRecord
 							ctx.runner_deck.erase(wt_chosen_cr)
-							ctx.runner_deck.shuffle()
+							ctx.shuffle(ctx.runner_deck)
 							ctx.send_log("[World Tree] Stack shuffled.")
 							# Install paying 3cr less.
 							var wt_install_cost: int = max(0, wt_chosen_cr.cost - 3)
@@ -7760,7 +7760,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				# Step 2: Shuffle same count from Archives into R&D
 				var sr_shuffled: int = 0
 				var sr_archives_cards: Array = ctx.corp_discard.duplicate()
-				sr_archives_cards.shuffle()
+				ctx.shuffle(sr_archives_cards)
 				for _sr_j in range(mini(sr_trashed, sr_archives_cards.size())):
 					var sr_back: CardRecord = sr_archives_cards[_sr_j] as CardRecord
 					if sr_back != null:
@@ -7768,7 +7768,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 						ctx.corp_discard_facedown.erase(sr_back.title)
 						ctx.corp_deck.append(sr_back)
 						sr_shuffled += 1
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				ctx.send_log("[Simulation Reset] Shuffled %d card(s) from Archives into R&D." % sr_shuffled)
 				# Step 3: Draw same count
 				var sr_drawn: int = ctx.draw_cards("corp", sr_trashed).size()
@@ -8322,7 +8322,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			var ob_target_cost: int = ob_trashed_cost - 1
 			if ob_target_cost < 0:
 				ctx.send_log("[Ob] Trashed card had rez cost 0 — no cheaper card to search for.")
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			# Search R&D for candidates.
 			# Ruling: agendas cannot be installed with Ob (they have no rez cost).
@@ -8338,7 +8338,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ob_candidates.append(ob_cr)
 			if ob_candidates.is_empty():
 				ctx.send_log("[Ob] No cards with rez cost %d found in R&D." % ob_target_cost)
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			# Corp chooses which to install
 			var ob_chosen: CardRecord = null
@@ -8353,7 +8353,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ob_chosen = ob_candidates[0] as CardRecord
 			# Remove from R&D and shuffle
 			ctx.corp_deck.erase(ob_chosen)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			# ── MS-L001: Server selection — any valid server, not always a new remote ─
 			var ob_zone: String = "ice" if ob_chosen.is_ice() else "root"
 			var ob_server: Server = null
@@ -8451,7 +8451,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				else:
 					srif_use = not ctx.corp_deck.is_empty()
 				if not srif_use:
-					ctx.corp_deck.shuffle()
+					ctx.shuffle(ctx.corp_deck)
 					return
 			# Build candidate list: ice, assets, upgrades (not agendas, identities, operations)
 			var srif_candidates: Array = []
@@ -8464,7 +8464,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					srif_candidates.append(srif_cr)
 			if srif_candidates.is_empty():
 				ctx.send_log("[Eminent Domain] No installable cards in R&D.")
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			# Corp chooses which card
 			var srif_chosen: CardRecord = null
@@ -8479,7 +8479,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				srif_chosen = srif_candidates[0] as CardRecord
 			# Remove from R&D and shuffle
 			ctx.corp_deck.erase(srif_chosen)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			# Install in a new remote server, rezzed for free
 			var srif_zone: String = "ice" if srif_chosen.is_ice() else "root"
 			var srif_srv: Server = ctx.create_remote_server()
@@ -8532,7 +8532,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				if cdrgts_self != null:
 					_trash_installed_card(cdrgts_self, ctx)
 			else:
-				var cdrgts_idx: int = randi() % ctx.runner_hand.size()
+				var cdrgts_idx: int = ctx.rng.randi() % ctx.runner_hand.size()
 				var cdrgts_entry: Dictionary = ctx.runner_hand[cdrgts_idx] as Dictionary
 				var cdrgts_record: CardRecord = cdrgts_entry.get("card_record", null) as CardRecord
 				ctx.runner_hand.remove_at(cdrgts_idx)
@@ -8701,7 +8701,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			)
 			if srih_ice_cards.is_empty():
 				ctx.send_log("[Wave] No ice in R&D to search for.")
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			var srih_use := false
 			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_optional_ability"):
@@ -8710,7 +8710,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			else:
 				srih_use = true   # AI: always search
 			if not srih_use:
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			var srih_chosen: CardRecord = null
 			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
@@ -8723,7 +8723,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if srih_chosen == null:
 				srih_chosen = srih_ice_cards[0] as CardRecord
 			ctx.corp_deck.erase(srih_chosen)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			ctx.corp_hand.append({"card_id": srih_chosen.id, "card_record": srih_chosen})
 			ctx.send_log("[Wave] %s searches R&D — reveals %s and adds it to HQ." % [
 				ctx.corp_name(), srih_chosen.title])
@@ -8879,7 +8879,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var dd_ret: CardRecord = dd_ret_any as CardRecord
 				if dd_ret != null:
 					ctx.corp_deck.append(dd_ret)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			ctx.send_log("[Deep Dive] %s shuffles %d card(s) back into R&D." % [
 				ctx.corp_name(), dd_shuffle_back.size()])
 
@@ -8967,7 +8967,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 								itd_prog = itd_progs[0] as CardRecord
 							if itd_prog != null:
 								ctx.runner_deck.erase(itd_prog)
-								ctx.runner_deck.shuffle()
+								ctx.shuffle(ctx.runner_deck)
 								# Install for free (Into the Depths ignores install cost)
 								var itd_ic: InstalledCard = InstalledCard.make_runtime_instance(
 									itd_prog, "runner_rig", "program", true)
@@ -9699,7 +9699,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ctx.corp_name(), mp_revealed.title])
 				if mp_revealed.is_agenda():
 					mp_agenda_count += 1
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			# For each revealed agenda: place 1 adv counter on an installed card
 			for _mp_k in range(mp_agenda_count):
 				await execute_trigger({
@@ -9989,7 +9989,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ctx.send_log("Self-modifying Code: %s searches the stack and installs %s. [MU: %d/%d]" % [
 						ctx.runner_name(), scsi_chosen.title, ctx.runner_mu_used(), ctx.runner_total_mu()
 					])
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("Self-modifying Code: shuffles the stack.")
 			if params.get("trash_self", false) and scsi_self != null:
 				_trash_installed_card(scsi_self, ctx)
@@ -10077,7 +10077,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			var gp_return_n: int = mini(3, gp_set_aside.size())
 			for _gp_j in range(gp_return_n):
 				ctx.runner_deck.append(gp_set_aside.pop_front())
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			for gp_rfg in gp_set_aside:
 				ctx.runner_rfg.append(gp_rfg as CardRecord)
 			ctx.send_log("Gachapon: shuffles %d card(s) back into the stack and removes %d from the game." % [
@@ -10220,7 +10220,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			for sdhc_c in sdhc_chosen:
 				ctx.runner_discard.erase(sdhc_c)
 				ctx.runner_deck.append(sdhc_c)
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("Harmony AR Therapy: %s shuffles %d card(s) from the heap into their stack." % [
 				ctx.runner_name(), sdhc_chosen.size()
 			])
@@ -10839,7 +10839,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if ctx.corp_hand.is_empty():
 				ctx.send_log("Détente: HQ is empty — nothing to host.")
 				return
-			var hrhc_idx: int = randi() % ctx.corp_hand.size()
+			var hrhc_idx: int = ctx.rng.randi() % ctx.corp_hand.size()
 			var hrhc_entry: Dictionary = ctx.corp_hand[hrhc_idx] as Dictionary
 			var hrhc_cr: CardRecord = hrhc_entry.get("card_record", null) as CardRecord
 			if hrhc_cr == null:
@@ -10866,7 +10866,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.send_log("Détente: %s returned to HQ." % dtha_cr.title)
 			# Access 1 random HQ card
 			if not ctx.corp_hand.is_empty():
-				var dtha_access_idx: int = randi() % ctx.corp_hand.size()
+				var dtha_access_idx: int = ctx.rng.randi() % ctx.corp_hand.size()
 				var dtha_access_entry: Dictionary = ctx.corp_hand[dtha_access_idx] as Dictionary
 				var dtha_access_cr: CardRecord = dtha_access_entry.get("card_record", null) as CardRecord
 				if dtha_access_cr != null:
@@ -11741,7 +11741,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.corp_hand.erase(nbt_entry)
 				ctx.corp_deck.append(nbt_entry)
 			if not nbt_chosen.is_empty():
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				ctx.send_log("Next Big Thing: %s shuffles %d card(s) from HQ into R&D." % [
 					ctx.corp_name(), nbt_chosen.size()
 				])
@@ -11882,7 +11882,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if tu_chosen_type == "":
 				# AI default: events are ~2× more common in runner grips than resources,
 				# so weight 2/3 event, 1/3 resource.
-				tu_chosen_type = "event" if randf() < 2.0 / 3.0 else "resource"
+				tu_chosen_type = "event" if ctx.rng.randf() < 2.0 / 3.0 else "resource"
 			ctx.send_log("Touch-ups: %s chooses type '%s' and reveals %s's grip:" % [
 				ctx.corp_name(), tu_chosen_type, ctx.runner_name()
 			])
@@ -11932,7 +11932,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ctx.runner_deck.append(tu_r)
 					ctx.send_log("Touch-ups: Shuffled %s back into the stack." % tu_r.title)
 			if not tu_chosen_entries.is_empty():
-				ctx.runner_deck.shuffle()
+				ctx.shuffle(ctx.runner_deck)
 				ctx.send_log("Touch-ups: %s shuffles the stack." % ctx.runner_name())
 
 		# ── Bigger Picture: remove N tags; runner loses 5cr each, Corp gains ────
@@ -12407,7 +12407,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			ctx.unregister_all_card_effects(srits_target.runtime_instance_id)
 			if srits_target.card_record != null:
 				ctx.runner_deck.push_back(srits_target.card_record)
-				ctx.runner_deck.shuffle()
+				ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("Scapegoat: %s's %s is returned to the stack (shuffled)." % [
 				ctx.runner_name(), srits_target.display_name()])
 
@@ -12619,7 +12619,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 			# ── Corp AI bid (weighted toward 0 — credits matter) ──────────────
 			var psi_corp_bid: int = 0
-			var psi_roll: int = randi() % 6   # 0-5
+			var psi_roll: int = ctx.rng.randi() % 6   # 0-5
 			if psi_roll < 3:
 				psi_corp_bid = 0
 			elif psi_roll < 5:
@@ -12990,7 +12990,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			rrgts_amount = min(rrgts_amount, ctx.runner_hand.size())
 			var rrgts_moved: Array = []
 			for _i in range(rrgts_amount):
-				var rrgts_idx: int = randi() % ctx.runner_hand.size()
+				var rrgts_idx: int = ctx.rng.randi() % ctx.runner_hand.size()
 				var rrgts_entry: Dictionary = ctx.runner_hand[rrgts_idx] as Dictionary
 				ctx.runner_hand.remove_at(rrgts_idx)
 				rrgts_moved.append(rrgts_entry)
@@ -13011,14 +13011,14 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if ctx.runner_hand.is_empty():
 				ctx.send_log("Runner's grip is empty — no cards to move.")
 				return
-			var rrgcs_idx: int = randi() % ctx.runner_hand.size()
+			var rrgcs_idx: int = ctx.rng.randi() % ctx.runner_hand.size()
 			var rrgcs_entry: Dictionary = ctx.runner_hand[rrgcs_idx] as Dictionary
 			ctx.runner_hand.remove_at(rrgcs_idx)
 			var rrgcs_title: String = (rrgcs_entry.get("card_record", null) as CardRecord).title \
 				if rrgcs_entry.get("card_record", null) != null else rrgcs_entry.get("card_id", "?")
 			ctx.send_log("Bring Them Home (threat): reveals %s; runner shuffles it into stack." % rrgcs_title)
 			# Insert at a random position in the stack
-			var rrgcs_insert_pos: int = randi() % (ctx.runner_deck.size() + 1)
+			var rrgcs_insert_pos: int = ctx.rng.randi() % (ctx.runner_deck.size() + 1)
 			ctx.runner_deck.insert(rrgcs_insert_pos, rrgcs_entry)
 			if not ctx.simulation_mode:
 				emit_signal("hand_changed", "runner")
@@ -13136,7 +13136,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ssivp_candidates.append(ssivp_cr)
 			if ssivp_candidates.is_empty():
 				ctx.send_log("Beta Build: no non-virus programs found in stack.")
-				ctx.runner_deck.shuffle()
+				ctx.shuffle(ctx.runner_deck)
 				ctx.send_log("%s shuffles their stack." % ctx.runner_name())
 				return
 			var ssivp_chosen: CardRecord = ssivp_candidates[0] as CardRecord
@@ -13147,11 +13147,11 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# MU check
 			if ssivp_chosen.memory_cost > 0 and ctx.runner_mu_available() < ssivp_chosen.memory_cost:
 				ctx.send_log("Beta Build: not enough MU to install %s — install skipped." % ssivp_chosen.title)
-				ctx.runner_deck.shuffle()
+				ctx.shuffle(ctx.runner_deck)
 				return
 			# Remove from deck and install
 			ctx.runner_deck.erase(ssivp_chosen)
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("%s shuffles their stack." % ctx.runner_name())
 			var ssivp_installed := InstalledCard.make_runtime_instance(ssivp_chosen, "runner_rig", "root", true)
 			ctx.runner_rig.append(ssivp_installed)
@@ -13221,7 +13221,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 			# Shuffle stack regardless of whether a match is found
 			if szip_stack_searched and szip_shuffle:
-				ctx.runner_deck.shuffle()
+				ctx.shuffle(ctx.runner_deck)
 				ctx.send_log("%s shuffles their stack." % ctx.runner_name())
 
 			if szip_candidates.is_empty():
@@ -13777,7 +13777,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				if shgs_cr != null:
 					ctx.runner_deck.append(shgs_cr)
 			shgs_card.hosted_grip_cards.clear()
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("Read-Write Share: shuffles %d hosted card(s) back into the stack." % shgs_count)
 
 		# ── VP25 Word on the Street: respond to Corp scoring an agenda ────────────
@@ -14007,7 +14007,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					srnas_matches.append(srnas_r)
 			if srnas_matches.is_empty():
 				ctx.send_log("%s: no matching card in R&D — shuffles R&D." % ctx.corp_name())
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				return
 			# Corp may choose which card to take (may also decline)
 			var srnas_chosen: CardRecord = null
@@ -14018,7 +14018,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			else:
 				srnas_chosen = srnas_matches[0]   # AI default: take first match
 			ctx.corp_deck.erase(srnas_chosen)
-			ctx.corp_deck.shuffle()
+			ctx.shuffle(ctx.corp_deck)
 			if srnas_chosen != null:
 				ctx.corp_hand.append({"card_id": srnas_chosen.id, "card_record": srnas_chosen})
 				ctx.send_log("Ad Nihilum: %s searches R&D — reveals and adds %s to HQ." % [
@@ -14437,7 +14437,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			for sgh_cr2 in sgh_heap:
 				ctx.runner_discard.erase(sgh_cr2)
 				ctx.runner_deck.append(sgh_cr2 as CardRecord)
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("%s shuffles grip and heap into stack (%d cards)." % [
 				ctx.runner_name(), ctx.runner_deck.size()])
 
@@ -14659,7 +14659,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					sgm_candidates.append(sgm_cr)
 			if sgm_candidates.is_empty():
 				ctx.send_log("Meeting of Minds: no connection or virtual cards in stack.")
-				ctx.runner_deck.shuffle()
+				ctx.shuffle(ctx.runner_deck)
 				return
 			var sgm_chosen: CardRecord = null
 			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_from_search"):
@@ -14688,7 +14688,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# Add found card to hand
 			ctx.runner_hand.append({"card_id": sgm_chosen.id, "card_record": sgm_chosen})
 			# Shuffle stack
-			ctx.runner_deck.shuffle()
+			ctx.shuffle(ctx.runner_deck)
 			ctx.send_log("%s's stack is shuffled." % ctx.runner_name())
 
 		# ── Pressure Spike: once-per-run +9 str boost (Threat 4 paid ability) ──────
@@ -14922,7 +14922,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# +1 bonus access on HQ this run
 			ctx.run_modifiers["bonus_access"] = ctx.run_modifiers.get("bonus_access", 0) + 1
 			# Register one-shot successful_run hook: take 1 tag
-			var efa_lid := "efa_listener_%s" % str(randi())
+			var efa_lid := "efa_listener_%s" % str(ctx.rng.randi())
 			ctx.register_listener("successful_run", efa_lid, {
 				"effects": [{"type": "efa_on_success"}]
 			})
@@ -15005,7 +15005,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			pa_ic.card_id       = pa_pick.id
 			pa_ic.card_record   = pa_pick
 			pa_ic.is_rezzed     = true
-			pa_ic.runtime_instance_id = "pa_ic_%s" % str(randi())
+			pa_ic.runtime_instance_id = "pa_ic_%s" % str(ctx.rng.randi())
 			ctx.runner_rig.append(pa_ic)
 			ctx.send_log("Privileged Access: installs %s from heap for %dcr." % [pa_pick.title, pa_install_cost])
 			# Fire on_rez
@@ -15044,7 +15044,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 								pa_prog_ic.card_id       = pa_prog.id
 								pa_prog_ic.card_record   = pa_prog
 								pa_prog_ic.is_rezzed     = true
-								pa_prog_ic.runtime_instance_id = "pa_prog_%s" % str(randi())
+								pa_prog_ic.runtime_instance_id = "pa_prog_%s" % str(ctx.rng.randi())
 								ctx.runner_rig.append(pa_prog_ic)
 								ctx.send_log("Privileged Access (Threat 3): installs %s for %dcr." % [pa_prog.title, pa_prog_cost])
 								if pa_ab_reg != null:
@@ -15253,7 +15253,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.remove_meta("trick_shot_pending")
 				return
 			# Hook: listen for successful_run on rd
-			var ts_listener_id := "trick_shot_listener_%s" % str(randi())
+			var ts_listener_id := "trick_shot_listener_%s" % str(ctx.rng.randi())
 			ctx.register_listener("successful_run", ts_listener_id, {
 				"effects": [{"type": "trick_shot_on_success"}]
 			})
@@ -15304,7 +15304,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.remove_meta("burner_pending")
 				return
 			# One-shot access hook: replace normal breach with burner reveal
-			var br_lid := "burner_listener_%s" % str(randi())
+			var br_lid := "burner_listener_%s" % str(ctx.rng.randi())
 			ctx.register_listener("successful_run", br_lid, {
 				"effects": [{"type": "burner_on_success"}]
 			})
@@ -15320,7 +15320,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if bos_hand.is_empty():
 				ctx.send_log("Burner: HQ is empty — nothing to reveal.")
 				return
-			bos_hand.shuffle()
+			ctx.shuffle(bos_hand)
 			var bos_reveal_count: int = mini(3, bos_hand.size())
 			var bos_revealed: Array = bos_hand.slice(0, bos_reveal_count)
 			# Log revealed cards
@@ -15391,7 +15391,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 							woo_ic.card_id       = woo_chosen_cr.id
 							woo_ic.card_record   = woo_chosen_cr
 							woo_ic.is_rezzed     = true
-							woo_ic.runtime_instance_id = "woo_ic_%s" % str(randi())
+							woo_ic.runtime_instance_id = "woo_ic_%s" % str(ctx.rng.randi())
 							ctx.runner_rig.append(woo_ic)
 							ctx.send_log("Window of Opportunity: installed %s." % woo_chosen_cr.title)
 							# Fire on_rez if present
@@ -16118,7 +16118,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					ctx.corp_discard_facedown.erase(dsc_cr.title)
 				ctx.corp_deck.append(dsc_cr)
 			if not dsc_reveal.is_empty():
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				ctx.send_log("Descent: %d agenda(s) shuffled into R&D." % dsc_reveal.size())
 
 		"descent_move_to_hq":
@@ -16749,7 +16749,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 						ctx.corp_deck.erase(piv_chosen)
 						ctx.corp_hand.append({"card_id": piv_chosen.id, "card_record": piv_chosen})
 						ctx.send_log("[Pivot] Corp finds %s and adds it to HQ." % piv_chosen.title)
-				ctx.corp_deck.shuffle()
+				ctx.shuffle(ctx.corp_deck)
 				ctx.send_log("[Pivot] R&D shuffled.")
 			# 2. Threat 3: play or install 1 from HQ
 			if ctx.threat_level() < 3 or ctx.corp_hand.is_empty():
@@ -16857,7 +16857,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		"joy_ride_run_rd":
 			# Joy Ride (TAI Runner event): Run R&D. If successful, draw 5 cards.
-			var jr_lid := "joy_ride_listener_%s" % str(randi())
+			var jr_lid := "joy_ride_listener_%s" % str(ctx.rng.randi())
 			ctx.register_listener("successful_run", jr_lid, {
 				"effects": [{"type": "draw_cards", "params": {"subject": "runner", "amount": 5}}]
 			})
@@ -17198,7 +17198,7 @@ func _deal_damage(damage_type: String, amount: int, ctx: GameContext) -> Array:
 			ctx.send_log("%s is flatlined! (no cards remaining in grip)" % ctx.runner_name())
 			ctx.end_game("corp", "%s was flatlined by damage" % ctx.runner_name())
 			break
-		var idx: int = randi() % ctx.runner_hand.size()
+		var idx: int = ctx.rng.randi() % ctx.runner_hand.size()
 		var entry: Dictionary = ctx.runner_hand[idx] as Dictionary
 		ctx.runner_hand.remove_at(idx)
 		var record: CardRecord = entry.get("card_record", null) as CardRecord

@@ -1087,7 +1087,7 @@ func _breach_server() -> void:
 	match _target_server.server_id:
 		"hq":
 			if not ctx.corp_hand.is_empty():
-				var idx: int = randi() % ctx.corp_hand.size()
+				var idx: int = ctx.rng.randi() % ctx.corp_hand.size()
 				access_list.append(ctx.corp_hand[idx])
 				_hq_accessed_indices.append(idx)
 		"rd":
@@ -1112,7 +1112,7 @@ func _breach_server() -> void:
 				for i in range(ctx.corp_hand.size()):
 					if i not in _hq_accessed_indices:
 						available.append(i)
-				available.shuffle()
+				ctx.shuffle(available)
 				for i in range(min(bonus_access, available.size())):
 					var pick_idx: int = available[i]
 					access_list.append(ctx.corp_hand[pick_idx])
@@ -1147,7 +1147,7 @@ func _breach_server() -> void:
 					for mi in range(ctx.corp_hand.size()):
 						if mi not in _hq_accessed_indices:
 							merc_available.append(mi)
-					merc_available.shuffle()
+					ctx.shuffle(merc_available)
 					if not merc_available.is_empty():
 						access_list.append(ctx.corp_hand[merc_available[0]])
 						_hq_accessed_indices.append(merc_available[0])
@@ -2325,7 +2325,7 @@ func _shred_check_etr_prevention() -> bool:
 	for _si in range(root_count):
 		if ctx.corp_hand.is_empty():
 			break
-		var shred_idx: int = randi() % ctx.corp_hand.size()
+		var shred_idx: int = ctx.rng.randi() % ctx.corp_hand.size()
 		var shred_entry: Dictionary = ctx.corp_hand[shred_idx] as Dictionary
 		ctx.corp_hand.remove_at(shred_idx)
 		var shred_record: CardRecord = shred_entry.get("card_record", null) as CardRecord

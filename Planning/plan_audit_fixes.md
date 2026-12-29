@@ -234,6 +234,28 @@ come up, and it can still appear until 3.1 is done.
   Simulations get their own RNG derived from it, so AI search never shifts the real game's draws.
 - `SelfPlay.tscn` takes `--seed-base N`; game *i* uses seed `N + i`.
 - **Test:** the same seed and weights give an identical game log twice.
+- **Result (2026-12-29):** done. Suite: 280 passed, 0 failed, 4 known failures.
+  - `GameContext` has `rng`, `rng_seed`, `seed_rng(n)` and `shuffle(arr)`, a Fisher-Yates
+    shuffle on `rng`. Godot's `Array.shuffle()` can't take a generator.
+  - Engine randomness uses it: 27 `randi()`, 1 `randf()` and 55 shuffles in
+    AbilityInterpreter, plus RunStateMachine, TurnManager, and the deck and mulligan shuffles in
+    Main.gd and SelfPlayRunner.
+  - `clone_for_sim()` seeds each clone from `hash([rng_seed, clone count])`, so AI search never
+    touches the game's rng.
+  - AI randomness (MCTS, DeterminizationSampler, CorpTurnAI, SimRunnerAI) stays on Godot's
+    global generator. SelfPlayRunner reseeds it per game with `hash(["ai", seed])`, so the AI's
+    choices replay too. MCTS uses a fixed iteration count; its timer only decides whether to
+    log "slow search".
+  - SelfPlay: `--seed N` (alias `--seed-base`). Game *i* uses `N + i`. Without it a random base
+    is chosen and printed, and each game's result line shows its seed. Main.gd seeds UI games
+    randomly and prints the seed.
+  - Replay check: two runs of `--seed 4242` (NBN vs Zahya, with the tuner weights) gave
+    byte-identical game logs once timing lines were removed. Seed 777 gave a different game.
+  - Not covered: TournamentState's campaign-bracket shuffles stay on the global generator,
+    since they aren't part of a game. Instance ids still include the clock time (step 2.2).
+    They didn't break the replay because they don't reach the log or decide anything there.
+  - RulesTest tests 22-23: seeded shuffles and picks replay, and cloning leaves the game rng
+    alone.
 
 ### 2.2 Unique instance ids (G12)
 
@@ -543,7 +565,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 1.3 | G5 draw function / decking | done |
 | 1.4 | G8 flatline timing | done |
 | 1.5 | G6 Corp turn order | done |
-| 2.1 | G11 seeded RNG | |
+| 2.1 | G11 seeded RNG | done |
 | 2.2 | G12 instance ids | |
 | 2.3 | G10 clone completeness | |
 | 2.4 | Self-play report + baseline | |

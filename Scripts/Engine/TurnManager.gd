@@ -1762,7 +1762,7 @@ func _do_play_operation(player: String, action: GameAction) -> void:
 			return
 		var tg_trashed_records: Array = []
 		for _tg_i in range(trash_grip_n):
-			var tg_pick: int = randi() % tg_others.size()
+			var tg_pick: int = ctx.rng.randi() % tg_others.size()
 			var tg_entry: Dictionary = tg_others[tg_pick] as Dictionary
 			tg_others.remove_at(tg_pick)
 			ctx.runner_hand.erase(tg_entry)

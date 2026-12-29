@@ -447,6 +447,16 @@ var win_reason:      String = ""   # why the game ended; set by end_game()
 # Used by TurnManager and GameContext to suppress UI signals and frame waits.
 var simulation_mode: bool   = false
 
+# ── Randomness (plan step 2.1) ────────────────────────────────────────────────
+# Every random game event (shuffles, random picks in card effects) draws from rng,
+# never from Godot's global generator, so a seed replays the same game. AI search
+# uses the global generator instead, so searching never shifts the game's draws.
+# A simulation clone gets its own rng, seeded from rng_seed and a per-clone count,
+# which leaves this context's rng untouched.
+var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var rng_seed: int = 0
+var _sim_clone_count: int = 0
+
 # ── Identities ────────────────────────────────────────────────────────────────
 var corp_identity:   CardRecord = null
 var runner_identity: CardRecord = null
@@ -1735,8 +1745,26 @@ func send_log(message: String) -> void:
 # decision_makers are left null — the caller injects sim AIs before running.
 # _event_listeners and _state_modifiers are deep-copied so the clone's listener
 # registry matches its cloned installed cards without re-running registration.
+func seed_rng(seed_value: int) -> void:
+	rng_seed = seed_value
+	rng.seed = seed_value
+	_sim_clone_count = 0
+
+
+# Fisher-Yates shuffle with the game's rng. Use instead of Array.shuffle(), which
+# uses Godot's unseeded global generator.
+func shuffle(arr: Array) -> void:
+	for i in range(arr.size() - 1, 0, -1):
+		var j: int = rng.randi_range(0, i)
+		var tmp: Variant = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
+
+
 func clone_for_sim() -> GameContext:
 	var c := GameContext.new()
+	_sim_clone_count += 1
+	c.seed_rng(hash([rng_seed, _sim_clone_count]))
 
 	# ── Economy / click state ──────────────────────────────────────────────────
 	c.corp_credits   = corp_credits

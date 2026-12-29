@@ -43,6 +43,8 @@ func _ready_standalone() -> void:
 
 func _init_and_start() -> void:
 	ctx = GameContext.new()
+	ctx.seed_rng(randi())   # plan step 2.1: one seeded rng per game
+	print("Main: game seed %d" % ctx.rng_seed)
 	ability_registry = AbilityRegistry.new()
 	if not ability_registry.load_from_file("res://Data/abilities.json"):
 		push_error("Main: failed to load abilities.json")
@@ -395,7 +397,7 @@ func _perform_mulligan_phase() -> void:
 			if card != null:
 				ctx.corp_deck.append(card)
 		ctx.corp_hand.clear()
-		ctx.corp_deck.shuffle()
+		ctx.shuffle(ctx.corp_deck)
 		for _i in range(5):
 			if not ctx.corp_deck.is_empty():
 				var drawn: CardRecord = ctx.corp_deck.pop_front()
@@ -416,7 +418,7 @@ func _perform_mulligan_phase() -> void:
 			if card != null:
 				ctx.runner_deck.append(card)
 		ctx.runner_hand.clear()
-		ctx.runner_deck.shuffle()
+		ctx.shuffle(ctx.runner_deck)
 		for _i in range(5):
 			if not ctx.runner_deck.is_empty():
 				var drawn: CardRecord = ctx.runner_deck.pop_front()
@@ -472,8 +474,8 @@ func _populate_campaign_state() -> void:
 
 	_load_deck_from_ids(campaign_corp_deck,    ctx.corp_deck)
 	_load_deck_from_ids(campaign_runner_deck,  ctx.runner_deck)
-	ctx.corp_deck.shuffle()
-	ctx.runner_deck.shuffle()
+	ctx.shuffle(ctx.corp_deck)
+	ctx.shuffle(ctx.runner_deck)
 
 	for i in range(5):
 		if not ctx.corp_deck.is_empty():
@@ -537,8 +539,8 @@ func _populate_test_state() -> void:
 
 	_load_deck_from_ids(corp_deck_ids, ctx.corp_deck)
 	_load_deck_from_ids(runner_deck_ids, ctx.runner_deck)
-	ctx.corp_deck.shuffle()
-	ctx.runner_deck.shuffle()
+	ctx.shuffle(ctx.corp_deck)
+	ctx.shuffle(ctx.runner_deck)
 
 	for i in range(5):
 		if not ctx.corp_deck.is_empty():
