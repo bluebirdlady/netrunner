@@ -441,7 +441,8 @@ var corp_cards_added_to_archives_this_turn: int = 0
 
 var active_player:   String = "corp"
 var game_over:       bool   = false
-var winner:          String = ""
+var winner:          String = ""   # "corp", "runner" or "draw"
+var win_reason:      String = ""   # why the game ended; set by end_game()
 # Set to true on contexts produced by clone_for_sim().
 # Used by TurnManager and GameContext to suppress UI signals and frame waits.
 var simulation_mode: bool   = false
@@ -482,6 +483,8 @@ func runner_name() -> String:
 	return title.substr(colon + 2) if colon >= 0 else title
 
 func player_name(player: String) -> String:
+	if player == "draw":
+		return "Neither player"
 	return corp_name() if player == "corp" else runner_name()
 
 # ── Faceup hosting helpers ────────────────────────────────────────────────────
@@ -1066,6 +1069,42 @@ func corp_points_to_win() -> int:
 	if corp_identity != null and corp_identity.id == "issuaq_adaptics_sustaining_diversity":
 		base -= corp_identity_counters.get("power", 0)
 	return max(1, base)
+
+
+# ── Win conditions (rule 1.7) ─────────────────────────────────────────────────
+# Every score-based win goes through check_win(): the Corp at corp_points_to_win()
+# (Issuaq lowers it), the Runner at agenda_points_to_win or with 3 assassination
+# agendas (Jeitinho). If both sides meet a condition together the game is a draw
+# (rule 1.7.1a). Call it after anything that changes a score; TurnManager emits
+# the game_over signal at its next _check_win_conditions().
+# Returns true when the game is over, including when it already was.
+func check_win() -> bool:
+	if game_over:
+		return true
+	var corp_pts: int   = corp_agenda_points()
+	var runner_pts: int = runner_agenda_points()
+	var corp_wins: bool        = corp_pts >= corp_points_to_win()
+	var runner_points_win: bool = runner_pts >= agenda_points_to_win
+	var runner_wins: bool      = runner_points_win or runner_assassination_agendas >= 3
+	if corp_wins and runner_wins:
+		end_game("draw", "Both players reached a winning score at once (Corp %d, Runner %d)" % [corp_pts, runner_pts])
+	elif corp_wins:
+		end_game("corp", "%s scored %d agenda points" % [corp_name(), corp_pts])
+	elif runner_points_win:
+		end_game("runner", "%s scored %d agenda points" % [runner_name(), runner_pts])
+	elif runner_wins:
+		end_game("runner", "%s assembled 3 assassination agendas" % runner_name())
+	return game_over
+
+
+# Ends the game. winner is "corp", "runner" or "draw". The first ending stands:
+# a later call does nothing, so a check after the game ended cannot overwrite it.
+func end_game(who: String, reason: String) -> void:
+	if game_over:
+		return
+	game_over  = true
+	winner     = who
+	win_reason = reason
 
 # ── Threat ────────────────────────────────────────────────────────────────────
 # "Threat level" is the runner's current agenda point total.
@@ -1801,6 +1840,7 @@ func clone_for_sim() -> GameContext:
 	c.active_player            = active_player
 	c.game_over                = game_over
 	c.winner                   = winner
+	c.win_reason               = win_reason
 	c.agenda_points_to_win     = agenda_points_to_win
 	c.once_per_turn_triggered  = once_per_turn_triggered.duplicate()
 

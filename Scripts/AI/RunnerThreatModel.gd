@@ -50,7 +50,7 @@ func _run_willingness(ctx: GameContext) -> float:
 	elif pts_needed <= 4: score += 0.10
 
 	# Corp closing in — runner must act now
-	var corp_pts_needed: int = ctx.agenda_points_to_win - ctx.corp_agenda_points()
+	var corp_pts_needed: int = ctx.corp_points_to_win() - ctx.corp_agenda_points()
 	if corp_pts_needed <= 2: score += 0.15
 
 	return clampf(score, 0.0, 1.0)

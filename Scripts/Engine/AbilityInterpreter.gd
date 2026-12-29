@@ -1997,9 +1997,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 							ctx.runner_name(), khb_accessed.title, khb_accessed.agenda_points])
 						await ctx.notify_event("runner_steals_agenda",
 							{"agenda_id": khb_accessed.id, "agenda_points": khb_accessed.agenda_points}, self)
-						if ctx.runner_agenda_points() >= 7:
-							ctx.game_over = true
-							ctx.winner = "runner"
+						ctx.check_win()
 			ctx.send_log("Khusyuk: Corp shuffles set-aside cards into R&D.")
 			ctx.corp_deck.shuffle()
 
@@ -4218,11 +4216,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				"server_id":     aaci_target.server_id
 			}, self)
 
-			# Check Corp win condition.
-			if ctx.corp_agenda_points() >= ctx.agenda_points_to_win:
-				ctx.send_log("%s wins!" % ctx.corp_name())
-				ctx.game_over = true
-				ctx.winner    = "corp"
+			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 		"add_advancement_counters_on_installed_multi":
 			# Greasing the Palm (TAI): Place 1 advancement counter on each of up to N
@@ -4307,10 +4301,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 						"agenda_points": aacim_rec.agenda_points,
 						"server_id":     aacim_target.server_id
 					}, self)
-					if ctx.corp_agenda_points() >= ctx.agenda_points_to_win:
-						ctx.send_log("%s wins!" % ctx.corp_name())
-						ctx.game_over = true
-						ctx.winner    = "corp"
+					ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 					break   # A won game ends further selection
 
 		# ── Armed Asset Protection: gain credits per distinct card type in Archives ──
@@ -6810,9 +6801,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# Immediately end the game with the specified winner.
 			# Used by Superdeep Borehole when all bad-publicity counters are removed.
 			var wg_winner: String = params.get("winner", "corp")
-			ctx.game_over = true
-			ctx.winner    = wg_winner
-			ctx.send_log("Game over — %s wins!" % ctx.player_name(wg_winner))
+			ctx.end_game(wg_winner, params.get("reason", "%s met a card's win condition" % ctx.player_name(wg_winner)))
 
 		# ── Parhelion: Nightmare Archive ──────────────────────────────────────────
 
@@ -9411,9 +9400,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					await ctx.notify_event("corp_scores_agenda", {
 						"agenda_id": bd_record.id, "agenda_points": bd_record.agenda_points
 					}, self)
-					if ctx.corp_score >= ctx.agenda_points_to_win:
-						ctx.game_over = true
-						ctx.winner = "corp"
+					ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 			# End action phase regardless of whether scoring occurred
 			ctx.corp_action_phase_force_end = true
 
@@ -11087,11 +11074,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				"card_instance_id": safrs_ic.runtime_instance_id
 			}, self)
 
-			# Check Corp win
-			if ctx.corp_agenda_points() >= ctx.agenda_points_to_win:
-				ctx.send_log("%s wins via IP Enforcement!" % ctx.corp_name())
-				ctx.game_over = true
-				ctx.winner    = "corp"
+			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 		# ── Maintenance Access: set a server approach redirect ────────────────────
 
@@ -12278,10 +12261,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			}, self)
 			# Signal TurnManager not to also discard this card
 			ctx.set_meta("operation_scored_as_agenda", true)
-			# Inline win check — TurnManager's _check_win_conditions will emit the signal
-			if ctx.corp_agenda_points() >= ctx.agenda_points_to_win:
-				ctx.game_over = true
-				ctx.winner    = "corp"
+			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 		# ── RWR Kingmaking: score a 1-point agenda directly from HQ ─────────────
 
@@ -12369,10 +12349,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				"server_id":     ""
 			}, self)
 
-			# Inline win check.
-			if ctx.corp_agenda_points() >= ctx.agenda_points_to_win:
-				ctx.game_over = true
-				ctx.winner    = "corp"
+			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 		# ── RWR Jeitinho: add self to runner score area as an assassination agenda ──
 
@@ -12416,10 +12393,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 			# Inline win check — fires before TurnManager's _check_win_conditions so the
 			# game can end inside the turn-end phase rather than needing a separate pass.
-			if ctx.runner_assassination_agendas >= 3:
-				ctx.send_log("%s wins — 3 assassination agendas assembled!" % ctx.runner_name())
-				ctx.game_over = true
-				ctx.winner    = "runner"
+			ctx.check_win()
 
 		# ── VP54 Scapegoat: bounce a runner installed card to stack ───────────────
 
@@ -12628,10 +12602,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					"agenda_points": crpa_record.agenda_points,
 					"server_id":     crpa_target.server_id
 				}, self)
-				if ctx.corp_agenda_points() >= ctx.agenda_points_to_win:
-					ctx.send_log("%s wins!" % ctx.corp_name())
-					ctx.game_over = true
-					ctx.winner    = "corp"
+				ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 		# ── VP32 Caveat Emptor: gain/lose clicks next turn ────────────────────────
 
@@ -17244,8 +17215,7 @@ func _deal_damage(damage_type: String, amount: int, ctx: GameContext) -> Array:
 	for i in range(amount):
 		if ctx.runner_hand.is_empty():
 			ctx.send_log("%s is flatlined! (no cards remaining in grip)" % ctx.runner_name())
-			ctx.game_over = true
-			ctx.winner    = "corp"
+			ctx.end_game("corp", "%s was flatlined by damage" % ctx.runner_name())
 			break
 		var idx: int = randi() % ctx.runner_hand.size()
 		var entry: Dictionary = ctx.runner_hand[idx] as Dictionary
@@ -17270,8 +17240,7 @@ func _deal_damage(damage_type: String, amount: int, ctx: GameContext) -> Array:
 		])
 		if ctx.runner_max_hand_size() < 0:
 			ctx.send_log("%s is flatlined! (maximum hand size below 0 from core damage)" % ctx.runner_name())
-			ctx.game_over = true
-			ctx.winner    = "corp"
+			ctx.end_game("corp", "%s was flatlined (maximum hand size below 0)" % ctx.runner_name())
 		# Midnight Sun: Esâ Afontov — fire event for "first time each turn you suffer core damage".
 		if not ctx.game_over:
 			await ctx.notify_event("runner_suffers_core_damage", {"amount": trashed}, self)

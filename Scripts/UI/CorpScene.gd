@@ -264,7 +264,7 @@ func _update_resources() -> void:
 	var corp_name  := _ctx.corp_name()
 	var runner_name := _ctx.runner_name()
 
-	var corp_pts_str   := "[color=#aaffaa]%d / %d pts[/color]" % [corp_pts,   pts_to_win]
+	var corp_pts_str   := "[color=#aaffaa]%d / %d pts[/color]" % [corp_pts,   _ctx.corp_points_to_win()]
 	var runner_pts_str := "[color=#ffaaaa]%d / %d pts[/color]" % [runner_pts, pts_to_win]
 
 	var runner_hand_count := _ctx.runner_hand.size() if "runner_hand" in _ctx else 0
@@ -1369,7 +1369,7 @@ func _on_action_rejected(player: String, _action: GameAction, reason: String) ->
 func _on_game_over(winner: String, reason: String) -> void:
 	_log("\n// TRANSMISSION ENDED //")
 	var winner_name: String = _ctx.player_name(winner)
-	_log("OUTCOME: %s WINS" % winner_name.to_upper())
+	_log("OUTCOME: DRAW" if winner == "draw" else "OUTCOME: %s WINS" % winner_name.to_upper())
 	_log("REASON:  %s" % reason)
 
 	_clear_menu()
@@ -1391,7 +1391,7 @@ func _on_game_over(winner: String, reason: String) -> void:
 
 	var is_corp_win := winner == "corp"
 	var headline := Label.new()
-	headline.text = "[ CORP WINS ]" if is_corp_win else "[ RUNNER WINS ]"
+	headline.text = "[ DRAW ]" if winner == "draw" else ("[ CORP WINS ]" if is_corp_win else "[ RUNNER WINS ]")
 	headline.add_theme_font_size_override("font_size", 42)
 	headline.add_theme_color_override("font_color",
 		Color(0.3, 0.8, 1.0) if is_corp_win else Color(0.9, 0.3, 0.3))

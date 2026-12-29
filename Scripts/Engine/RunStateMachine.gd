@@ -1698,6 +1698,10 @@ func _steal_agenda(card_record: CardRecord, source: Variant = null) -> void:
 	# (e.g. The Basalt Spire: before_breach bonus access to HQ).
 	_register_stolen_agenda_listeners(stolen_inst)
 
+	# Win check before the steal triggers resolve (rule 1.7): a Runner who reaches the
+	# threshold wins even if a "when stolen" effect such as Thule would then flatline them.
+	ctx.check_win()
+
 	# Notify listeners (e.g. Lamplighter: self-trash when agenda stolen from its server)
 	await ctx.notify_event("runner_steals_agenda", {
 		"agenda_id":  card_record.id,
@@ -1731,11 +1735,8 @@ func _steal_agenda(card_record: CardRecord, source: Variant = null) -> void:
 					"params": {"damage_type": "core", "amount": 1}}]
 			}, ctx)
 
-	# Check if runner has won by stealing this agenda
-	if ctx.runner_agenda_points() >= ctx.agenda_points_to_win:
-		ctx.send_log("Runner wins by stealing agendas!")
-		ctx.game_over = true
-		ctx.winner    = "runner"
+	# Steal triggers may have changed a score.
+	ctx.check_win()
 
 
 func _register_stolen_agenda_listeners(card: InstalledCard) -> void:

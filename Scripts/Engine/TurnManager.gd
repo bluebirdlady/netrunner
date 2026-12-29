@@ -2436,47 +2436,29 @@ func _do_end_turn(player: String) -> void:
 # ── Win condition checking ────────────────────────────────────────────────────
 
 func _check_win_conditions() -> void:
-	if ctx.game_over:
-		# A subsystem (e.g. RunStateMachine._steal_agenda) set ctx.game_over directly
-		# without going through _end_game(), so the signal was never emitted.
-		# Catch that here and emit exactly once.
-		if not _game_over_signaled:
-			_game_over_signaled = true
-			var reason := ""
-			if ctx.winner == "runner":
-				reason = "%s stole enough agendas to win" % ctx.runner_name()
-			elif ctx.winner == "corp":
-				reason = "%s wins" % ctx.corp_name()
-			ctx.send_log("Game over — %s wins. %s" % [ctx.player_name(ctx.winner), reason])
-			if not ctx.simulation_mode: emit_signal("game_over", ctx.winner, reason)
+	# Score-based wins (both thresholds, Issuaq, assassination agendas, draws) are
+	# decided in GameContext.check_win(), which effects that score mid-resolution
+	# also call. Flatlines and decking end the game where they happen.
+	# An empty grip is not a loss: the Runner is flatlined only when damage exceeds
+	# the cards in grip or max hand size drops below 0 (AbilityInterpreter._deal_damage).
+	ctx.check_win()
+	if not ctx.game_over or _game_over_signaled:
 		return
-
-	# Assassination win — 3 assassination agendas in runner score area (Jeitinho)
-	if ctx.runner_assassination_agendas >= 3:
-		_end_game("runner", "%s assembled 3 assassination agendas" % ctx.runner_name())
-		return
-
-	# Agenda point victory
-	# Corp threshold is dynamic: Issuaq Adaptics reduces it by 1 per power counter.
-	if ctx.corp_agenda_points() >= ctx.corp_points_to_win():
-		_end_game("corp", "%s scored %d agenda points" % [ctx.corp_name(), ctx.corp_agenda_points()])
-		return
-	if ctx.runner_agenda_points() >= agenda_points_to_win:
-		_end_game("runner", "%s scored %d agenda points" % [ctx.runner_name(), ctx.runner_agenda_points()])
-		return
-
-	# An empty grip is not a loss. The Runner is flatlined only when damage exceeds
-	# the cards in grip (AbilityInterpreter._deal_damage sets ctx.game_over) or when
-	# max hand size drops below 0; both arrive here through the ctx.game_over branch.
+	# Emit exactly once, whether the game ended here or a subsystem ended it earlier.
+	_game_over_signaled = true
+	var reason: String = ctx.win_reason
+	if reason == "":
+		reason = "%s wins" % ctx.player_name(ctx.winner)
+	if ctx.winner == "draw":
+		ctx.send_log("Game over — draw. %s" % reason)
+	else:
+		ctx.send_log("Game over — %s wins. %s" % [ctx.player_name(ctx.winner), reason])
+	if not ctx.simulation_mode: emit_signal("game_over", ctx.winner, reason)
 
 
 func _end_game(winner: String, reason: String) -> void:
-	ctx.game_over = true
-	ctx.winner    = winner
-	ctx.send_log("Game over — %s wins. %s" % [ctx.player_name(winner), reason])
-	if not _game_over_signaled:
-		_game_over_signaled = true
-		if not ctx.simulation_mode: emit_signal("game_over", winner, reason)
+	ctx.end_game(winner, reason)
+	_check_win_conditions()
 
 
 # ── Agenda scoring ────────────────────────────────────────────────────────────

@@ -727,7 +727,7 @@ func _show_agenda_scored(card: CardRecord) -> void:
 	vbox.add_child(sep)
 
 	var corp_pts: int  = _ctx.corp_agenda_points()
-	var pts_to_win: int = _ctx.agenda_points_to_win
+	var pts_to_win: int = _ctx.corp_points_to_win()
 	var lbl_score := Label.new()
 	lbl_score.text = "CORP: %d / %d" % [corp_pts, pts_to_win]
 	lbl_score.add_theme_font_size_override("font_size", 14)
@@ -754,7 +754,7 @@ func _on_game_over(winner: String, reason: String) -> void:
 	_hide_corp_thinking_panel()
 	_log_game("\n// TRANSMISSION ENDED //")
 	var winner_name: String = _ctx.player_name(winner)
-	_log_game("OUTCOME: %s WINS" % winner_name.to_upper())
+	_log_game("OUTCOME: DRAW" if winner == "draw" else "OUTCOME: %s WINS" % winner_name.to_upper())
 	_log_game("REASON:  %s" % reason)
 
 	for child in action_menu.get_children():
@@ -778,7 +778,7 @@ func _on_game_over(winner: String, reason: String) -> void:
 
 	var is_runner_win := winner == "runner"
 	var headline := Label.new()
-	headline.text = "[ RUNNER WINS ]" if is_runner_win else "[ CORP WINS ]"
+	headline.text = "[ DRAW ]" if winner == "draw" else ("[ RUNNER WINS ]" if is_runner_win else "[ CORP WINS ]")
 	headline.add_theme_font_size_override("font_size", 42)
 	headline.add_theme_color_override("font_color",
 		Color(0.3, 1.0, 0.5) if is_runner_win else Color(0.9, 0.3, 0.3))

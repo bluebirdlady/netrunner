@@ -750,7 +750,7 @@ func _operation_value(record: CardRecord, ctx: GameContext) -> int:
 	if record.id == "backroom_machinations":
 		if ctx.runner_tags <= 0:
 			return -1
-		var pts_to_win: int = ctx.agenda_points_to_win - ctx.corp_score
+		var pts_to_win: int = ctx.corp_points_to_win() - ctx.corp_agenda_points()
 		if pts_to_win <= 1:
 			return 30   # win condition!
 		if pts_to_win == 2:
@@ -822,7 +822,7 @@ func choose_optional_ability(prompt: String, ctx: GameContext) -> bool:
 
 	# Regenesis: accept scoring Archives agenda when no other score is available.
 	if "regenesis" in p:
-		return ctx.corp_score < ctx.agenda_points_to_win - 1
+		return ctx.corp_agenda_points() < ctx.corp_points_to_win() - 1
 
 	# Mitosis: always install (the AI chose to play Mitosis, so commit to it).
 	if "mitosis" in p:

@@ -101,6 +101,28 @@ present before 1.1:
   `RunStateMachine.gd:1735`). `grep agenda_points_to_win` finds them.
 - **Tests:** Issuaq wins at its lowered threshold through a non-standard scoring path;
   simultaneous threshold crossing is a draw.
+- **Result (2026-12-29):** done. Suite: 241 passed, 0 failed, 4 known failures.
+  - `GameContext.check_win()` decides every score-based win: the Corp at `corp_points_to_win()`,
+    the Runner at `agenda_points_to_win` or 3 assassination agendas, and a draw when both meet a
+    condition together. This is confirmed by Comprehensive Rules 1.7.1a: "If both players would
+    simultaneously satisfy their win conditions, the game ends in a draw."
+  - `GameContext.end_game(winner, reason)` records `win_reason`; the first ending stands.
+    Flatlines, decking and Superdeep Borehole's `win_game` go through it, and TurnManager's
+    `game_over` signal now carries the real reason.
+  - All 13 inline checks are replaced. Khusyuk used a hard-coded 7, which was wrong in
+    6-point starter games.
+  - A steal now checks for a win before its "when stolen" triggers resolve. Before this, a
+    Thule flatline after a winning steal only went to the Runner because the later points
+    check overwrote the winner.
+  - The UIs show "DRAW" and the Corp's real threshold. CorpTurnAI (Backroom Machinations,
+    Regenesis) and RunnerThreatModel read `corp_points_to_win()`. CorpTurnAI previously read
+    the non-existent `ctx.corp_score`, which errors at runtime.
+  - Campaign mode counts a draw as a Runner loss (`Main.gd` passes `winner == "runner"`).
+  - RulesTest tests 5-9: Issuaq via score-from-HQ, the draw (signalled once), the 6-point
+    Runner threshold, the first ending stands, and a steal win beating Thule.
+  - Self-play, 20 games (4 per tuner matchup): Runner 18, Corp 2, no draws. Endings: 15 by
+    Runner agenda points, 4 by Corp decking, 1 by flatline. Script errors: 14 from 3.5b (Lat
+    matchup) and 2 from the new 3.5c; none from this change.
 
 ### 1.3 One draw function with the decking loss (G5)
 
@@ -178,7 +200,8 @@ no script errors in the log.
 
 ### 3.1 Big Deal and Regenesis crash (G1)
 
-- `AbilityInterpreter.gd:9396`, `:9414`, `:9778` write `ctx.corp_score`, which doesn't exist.
+- `AbilityInterpreter.gd:9385` and `:9765` write `ctx.corp_score`, which doesn't exist (the
+  read at the old `:9414` became `check_win()` in step 1.2).
   Score through the normal agenda-scoring path (score area, points, "scored" events) and then
   `check_win()` from 1.2.
 - **Tests:** each card scores correctly and fires `corp_scores_agenda`.
@@ -221,6 +244,15 @@ no script errors in the log.
   the Runner AI never takes optional draws (Lat: Ethical Freelancer, Calvin B4L3Y, Flywheel,
   Lilypad and others). It showed up 12 times in 4 Lat games. Return indices and check the other
   `choose_modes` callers.
+
+### 3.5c `choose_card_from_hand` called with three arguments
+
+- 12 engine call sites pass `(cards, {"reason": ...}, ctx)`, e.g. Moon Pool
+  (`AbilityInterpreter.gd:9665`) and Ob's search (`:8359`). Every implementation (CorpTurnAI,
+  CorpHumanBrain, HumanDecisionMaker, SimRunnerAI) takes `(hand, ctx)`, so the call errors and
+  the effect stops partway. Found in step 1.2's self-play. The other 52 call sites pass two.
+- Give the implementations an optional `opts` argument (or make the 12 calls pass two), and add
+  a test that runs one of the 12 effects with each decision maker.
 
 ### 3.6 Coverage CSVs tell the truth
 
@@ -410,7 +442,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 |---|---|---|
 | 1.1 | A5 empty-grip loss + headless test runner | done |
 | 1.1b | Repair the 27 stale tests | done |
-| 1.2 | G7 win-check helper | |
+| 1.2 | G7 win-check helper | done |
 | 1.3 | G5 draw function / decking | |
 | 1.4 | G8 flatline timing | |
 | 1.5 | G6 Corp turn order | |
@@ -425,6 +457,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.4 | G4 discard await | |
 | 3.5 | G9 undeclared signals | |
 | 3.5b | Runner AI `choose_modes` type | |
+| 3.5c | `choose_card_from_hand` arity | |
 | 3.6 | Coverage CSVs | |
 | 4.1 | Evaluation probe | |
 | 4.2 | A1 scoring value | |
