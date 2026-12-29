@@ -153,6 +153,10 @@ func clone() -> InstalledCard:
 	for r in hosted_runner_resources:
 		c.hosted_runner_resources.append((r as InstalledCard).clone())
 	c.hosted_corp_cards = hosted_corp_cards.duplicate()   # CardRecord refs shared (immutable)
+	c.installed_turn               = installed_turn
+	c.is_facedown                  = is_facedown
+	for key in get_meta_list():    # e.g. is_assassination_agenda
+		c.set_meta(key, get_meta(key))
 	return c
 
 

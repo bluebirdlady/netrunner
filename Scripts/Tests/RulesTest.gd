@@ -27,6 +27,9 @@ extends Control
 #  23. A simulation clone doesn't advance the game's rng, and clones get distinct seeds
 #  24. Instance ids are unique, so two copies of a card both register listeners (plan 2.2)
 #  25. Instance ids repeat after reset_instance_ids(), so a seeded game replays its ids
+#  26. clone_for_sim copies every GameContext variable not in CLONE_SKIP (plan step 2.3)
+#  27. Card references in a clone point at the clone's cards; real-game metas stay behind
+#  28. InstalledCard.clone copies every variable (installed_turn, is_facedown, metas)
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -81,6 +84,9 @@ func _on_run_pressed() -> void:
 	_test_sim_clone_leaves_game_rng_alone()
 	_test_instance_ids_unique()
 	_test_instance_ids_replay()
+	_test_clone_copies_every_field()
+	_test_clone_remaps_card_references()
+	_test_installed_card_clone_complete()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -501,6 +507,102 @@ func _test_instance_ids_replay() -> void:
 		runs.append(ids)
 	_expect_eq("same ids after reset", runs[0], runs[1])
 	_expect_eq("format", runs[0][0], "replay_card_1")
+	_log("")
+
+
+func _test_clone_copies_every_field() -> void:
+	_log("[b]Test 26[/b] — Mark every GameContext variable, clone, compare")
+	var ctx := _make_ctx()
+	var names: Array = []
+	for prop in ctx.get_property_list():
+		if prop["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			names.append(prop["name"])
+	var stale_skips: Array = []
+	for skip_name in GameContext.CLONE_SKIP:
+		if not names.has(skip_name):
+			stale_skips.append(skip_name)
+	_expect_eq("CLONE_SKIP names that no longer exist", stale_skips, [])
+
+	var marker_record := _agenda("marker", 1)
+	var marked: Array = []
+	for name in names:
+		if GameContext.CLONE_SKIP.has(name):
+			continue
+		var v: Variant = ctx.get(name)
+		match typeof(v):
+			TYPE_BOOL:   ctx.set(name, not v)
+			TYPE_INT:    ctx.set(name, (v as int) + 7)
+			TYPE_FLOAT:  ctx.set(name, (v as float) + 7.5)
+			TYPE_STRING: ctx.set(name, (v as String) + "_marker")
+			TYPE_DICTIONARY:
+				(v as Dictionary)["marker"] = 7
+			TYPE_ARRAY:
+				var arr := v as Array
+				match arr.get_typed_builtin():
+					TYPE_DICTIONARY: arr.append({"marker": 7})
+					TYPE_STRING:     arr.append("marker")
+					TYPE_INT:        arr.append(7)
+					TYPE_NIL:        arr.append(7)
+					_:               continue
+			TYPE_OBJECT, TYPE_NIL:
+				if v == null or v is CardRecord:
+					ctx.set(name, marker_record)
+				else:
+					continue
+			_:
+				continue
+		marked.append(name)
+
+	var clone := ctx.clone_for_sim()
+	var not_copied: Array = []
+	for name in marked:
+		if clone.get(name) != ctx.get(name):
+			not_copied.append(name)
+	_expect_eq("variables marked", marked.size() > 100, true)
+	_expect_eq("marked variables the clone lost", not_copied, [])
+	_log("")
+
+
+func _test_clone_remaps_card_references() -> void:
+	_log("[b]Test 27[/b] — A server card also held in install_credit_sources, then cloned")
+	var ctx := _make_ctx()
+	var card := InstalledCard.make_runtime_instance(_agenda("credit_card", 1), "remote_0", "root", true)
+	var remote := Server.make("remote_0")
+	remote.root.append(card)
+	ctx.servers["remote_0"] = remote
+	ctx.install_credit_sources = [card]
+	ctx.set_meta("ability_registry", _ability_registry)
+	ctx.set_meta("register_installed_card", Callable(self, "_log"))
+	ctx.set_meta("chosen_run_server", "rd")
+
+	var clone := ctx.clone_for_sim()
+	var clone_ref: InstalledCard = clone.install_credit_sources[0] as InstalledCard
+	_expect_eq("reference is the clone's server card",
+		clone_ref == (clone.servers["remote_0"] as Server).root[0], true)
+	clone_ref.add_counter("credits", 3)
+	_expect_eq("real card untouched", card.get_counter("credits"), 0)
+	_expect_eq("ability_registry shared", clone.get_meta("ability_registry", null) == _ability_registry, true)
+	_expect_eq("callable bound to the real game left behind", clone.has_meta("register_installed_card"), false)
+	_expect_eq("plain meta copied", clone.get_meta("chosen_run_server", ""), "rd")
+	_log("")
+
+
+func _test_installed_card_clone_complete() -> void:
+	_log("[b]Test 28[/b] — InstalledCard.clone keeps every variable")
+	var ic := InstalledCard.make_runtime_instance(_agenda("ic_card", 1), "remote_0", "root")
+	ic.installed_turn = 5
+	ic.is_facedown = true
+	ic.set_meta("is_assassination_agenda", true)
+	var c := ic.clone()
+	var differ: Array = []
+	for prop in ic.get_property_list():
+		if not (prop["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var v: Variant = ic.get(prop["name"])
+		if typeof(v) in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING, TYPE_DICTIONARY] and c.get(prop["name"]) != v:
+			differ.append(prop["name"])
+	_expect_eq("variables that differ", differ, [])
+	_expect_eq("meta copied", c.get_meta("is_assassination_agenda", false), true)
 	_log("")
 
 

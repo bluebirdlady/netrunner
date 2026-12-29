@@ -1761,36 +1761,41 @@ func shuffle(arr: Array) -> void:
 		arr[j] = tmp
 
 
+# clone_for_sim() (plan step 2.3) copies every script variable generically, so a new field can't
+# silently fall out of AI simulations. Arrays and dictionaries are deep-copied;
+# CardRecords and other data objects are shared; every InstalledCard or Server
+# reference is pointed at the clone's own copy, so a simulation never touches the
+# real game's cards. Fields below are handled explicitly or deliberately not copied;
+# RulesTest checks the list stays accurate.
+const CLONE_SKIP: Array[String] = [
+	"corp_decision_maker", "runner_decision_maker",   # the simulator installs its own
+	"rng", "rng_seed", "_sim_clone_count",            # each clone is seeded (step 2.1)
+	"event_log",                                      # simulations don't log
+	"simulation_mode",                                # always true on a clone
+	"servers", "runner_rig", "corp_score_area_cards", # cloned card by card, first
+	"runner_score_area_cards", "active_lockdown_cards",
+	"_event_listeners", "_state_modifiers",           # entries copied, ability data shared
+	"current_event_data", "current_ability_source_card_type",   # transient: reset
+	"current_ability_source_card_id", "current_operation_play_source",
+]
+# Meta keys holding objects bound to the real game (its TurnManager, RunStateMachine
+# or encounter) are not copied; AbilityRegistry is shared; other metas are copied.
+static var _clone_field_names: Array[String] = []
+
+
 func clone_for_sim() -> GameContext:
 	var c := GameContext.new()
 	_sim_clone_count += 1
 	c.seed_rng(hash([rng_seed, _sim_clone_count]))
+	c.simulation_mode = true
 
-	# ── Economy / click state ──────────────────────────────────────────────────
-	c.corp_credits   = corp_credits
-	c.runner_credits = runner_credits
-	c.runner_tags    = runner_tags
-	c.corp_bad_pub   = corp_bad_pub
-	c.corp_clicks    = corp_clicks
-	c.runner_clicks  = runner_clicks
-
-	# ── Hands (dict entries share immutable CardRecord refs) ──────────────────
-	c.corp_hand   = corp_hand.duplicate(true)
-	c.runner_hand = runner_hand.duplicate(true)
-
-	# ── Decks / discards / RFG (CardRecord arrays — shared refs are fine) ─────
-	c.corp_deck               = corp_deck.duplicate()
-	c.runner_deck             = runner_deck.duplicate()
-	c.corp_discard            = corp_discard.duplicate()
-	c.runner_discard          = runner_discard.duplicate()
-	c.corp_rfg                = corp_rfg.duplicate()
-	c.runner_rfg              = runner_rfg.duplicate()
-	c.corp_discard_facedown   = corp_discard_facedown.duplicate()
-	c.corp_removed_from_game  = corp_removed_from_game.duplicate()
-
-	# ── Score areas ────────────────────────────────────────────────────────────
-	c.corp_score_area    = corp_score_area.duplicate()
-	c.runner_score_area  = runner_score_area.duplicate()
+	# Cards first, so every other reference can be pointed at the clone's copies.
+	c.servers = {}
+	for key in servers:
+		c.servers[key] = (servers[key] as Server).clone()
+	c.runner_rig = []
+	for ic in runner_rig:
+		c.runner_rig.append((ic as InstalledCard).clone())
 	c.corp_score_area_cards = []
 	for ic in corp_score_area_cards:
 		c.corp_score_area_cards.append((ic as InstalledCard).clone())
@@ -1800,139 +1805,25 @@ func clone_for_sim() -> GameContext:
 	c.active_lockdown_cards = []
 	for ic in active_lockdown_cards:
 		c.active_lockdown_cards.append((ic as InstalledCard).clone())
+	var remap := {"cards": {}, "servers": c.servers}
+	for srv in c.servers.values():
+		for ic in (srv as Server).ice + (srv as Server).root:
+			_index_clone_card(ic as InstalledCard, remap["cards"])
+	for zone in [c.runner_rig, c.corp_score_area_cards, c.runner_score_area_cards, c.active_lockdown_cards]:
+		for ic in zone:
+			_index_clone_card(ic as InstalledCard, remap["cards"])
 
-	# ── Servers ────────────────────────────────────────────────────────────────
-	c.servers = {}
-	for key in servers:
-		c.servers[key] = (servers[key] as Server).clone()
+	# Every other script variable.
+	for field in _clone_fields():
+		c.set(field, _clone_value(get(field), remap))
 
-	# ── Runner rig ─────────────────────────────────────────────────────────────
-	c.runner_rig = []
-	for ic in runner_rig:
-		c.runner_rig.append((ic as InstalledCard).clone())
-
-	# ── Per-turn install tracking ──────────────────────────────────────────────
-	c.corp_installed_this_turn                          = corp_installed_this_turn.duplicate()
-	c.corp_first_remote_install_triggered_this_turn     = corp_first_remote_install_triggered_this_turn
-	c.a_teia_free_installed_instance_ids                = a_teia_free_installed_instance_ids.duplicate()
-	c.runner_installed_this_turn                        = runner_installed_this_turn.duplicate()
-
-	# ── Deferred click modifiers ───────────────────────────────────────────────
-	c.pending_click_penalties = pending_click_penalties.duplicate()
-	c.pending_click_bonuses   = pending_click_bonuses.duplicate()
-
-	# ── Run state ──────────────────────────────────────────────────────────────
-	c.run_active                                  = run_active
-	c.run_ended                                   = run_ended
-	c.run_successful                              = run_successful
-	c.run_target_server                           = run_target_server
-	c.accessed_card_id                            = accessed_card_id
-	c.run_event_trash_credits                     = run_event_trash_credits
-	c.runner_made_successful_run_this_turn        = runner_made_successful_run_this_turn
-	c.runner_made_successful_run_last_turn        = runner_made_successful_run_last_turn
-	c.runner_stole_or_trashed_last_runner_turn    = runner_stole_or_trashed_last_runner_turn
-	c.runner_stole_agenda_this_run                = runner_stole_agenda_this_run
-	c.corp_used_reality_plus_this_turn            = corp_used_reality_plus_this_turn
-	c.runner_centrals_run_this_turn               = runner_centrals_run_this_turn.duplicate()
-	c.runner_click_draws_this_turn                = runner_click_draws_this_turn
-	c.runner_hq_breached_this_turn                = runner_hq_breached_this_turn
-	c.runner_trashed_during_breach_this_turn      = runner_trashed_during_breach_this_turn
-	c.runner_trashed_own_installed_this_turn      = runner_trashed_own_installed_this_turn
-	c.runner_trashed_own_program_this_turn        = runner_trashed_own_program_this_turn
-	c.runner_program_install_discounted_this_turn = runner_program_install_discounted_this_turn
-	c.runner_az_install_discounted_this_turn      = runner_az_install_discounted_this_turn
-	c.runner_paules_cafe_discount_used_this_turn  = runner_paules_cafe_discount_used_this_turn
-	c.runner_accessed_card_this_turn              = runner_accessed_card_this_turn
-	c.runner_carnivore_used_this_turn             = runner_carnivore_used_this_turn
-	c.runner_stole_agenda_this_turn               = runner_stole_agenda_this_turn
-	c.runner_assassination_agendas                = runner_assassination_agendas
-	c.runner_successful_run_on_rd_this_turn       = runner_successful_run_on_rd_this_turn
-	c.runner_successful_run_on_archives_this_turn = runner_successful_run_on_archives_this_turn
-	c.run_level_strength_boosts                   = run_level_strength_boosts.duplicate()
-	c.turn_level_strength_boosts                  = turn_level_strength_boosts.duplicate()
-	c.run_had_subroutine_resolve                  = run_had_subroutine_resolve
-	c.runner_cannot_steal_or_trash_this_run       = runner_cannot_steal_or_trash_this_run
-	c.runner_cannot_access_except_self_card_id    = runner_cannot_access_except_self_card_id
-	c.global_ice_strength_bonus_this_run          = global_ice_strength_bonus_this_run
-	c.beta_build_installed_card_id                = beta_build_installed_card_id
-	c.runner_steal_trash_blocked_card_ids         = runner_steal_trash_blocked_card_ids.duplicate()
-	c.runner_access_blocked_card_iids             = runner_access_blocked_card_iids.duplicate()
-	c.run_accessed_archives_card_ids              = run_accessed_archives_card_ids.duplicate()
-	c.run_modifiers                               = run_modifiers.duplicate()
-	c.run_s_dobrado_encounter_count               = run_s_dobrado_encounter_count
-	c.arissana_installed_this_run_iid             = arissana_installed_this_run_iid
-	c.runner_hq_successful_run_this_turn          = runner_hq_successful_run_this_turn
-	c.runner_successful_run_servers_this_turn     = runner_successful_run_servers_this_turn.duplicate()
-	c.runner_successful_run_servers_last_turn     = runner_successful_run_servers_last_turn.duplicate()
-	c.runner_hq_successful_run_last_turn          = runner_hq_successful_run_last_turn
-	c.corp_cannot_score_agendas_this_turn         = corp_cannot_score_agendas_this_turn
-
-	# ── Per-turn Corp flags ────────────────────────────────────────────────────
-	c.ice_rezzed_this_turn                        = ice_rezzed_this_turn
-	c.doubles_played_this_turn                    = doubles_played_this_turn
-	c.corp_scored_agenda_not_installed_this_turn  = corp_scored_agenda_not_installed_this_turn
-	c.corp_played_operation_this_turn             = corp_played_operation_this_turn
-	c.corp_mandates_played_this_turn              = corp_mandates_played_this_turn
-	c.corp_finished_an_action_this_turn           = corp_finished_an_action_this_turn
-	c.corp_gained_advance_credits_this_turn       = corp_gained_advance_credits_this_turn
-	c.corp_last_scored_agenda_points              = corp_last_scored_agenda_points
-	c.corp_agendas_scored_this_turn               = corp_agendas_scored_this_turn
-	c.corp_discarded_to_hand_limit_last_turn      = corp_discarded_to_hand_limit_last_turn
-
-	# ── Identity state ─────────────────────────────────────────────────────────
-	c.corp_identity          = corp_identity
-	c.runner_identity        = runner_identity
-	c.corp_identity_counters  = corp_identity_counters.duplicate()
-	c.runner_identity_counters = runner_identity_counters.duplicate()
-	c.runner_identity_face_title = runner_identity_face_title
-	c.corp_identity_face_title   = corp_identity_face_title
-
-	# ── Game state ─────────────────────────────────────────────────────────────
-	c.turn_number              = turn_number
-	c.corp_hand_size_bonus     = corp_hand_size_bonus
-	c.runner_hand_size_bonus   = runner_hand_size_bonus
-	c.runner_core_damage_taken = runner_core_damage_taken
-	c.active_player            = active_player
-	c.game_over                = game_over
-	c.winner                   = winner
-	c.win_reason               = win_reason
-	c.agenda_points_to_win     = agenda_points_to_win
-	c.once_per_turn_triggered  = once_per_turn_triggered.duplicate()
-
-	# Parhelion fields
-	c.corp_advanced_this_turn           = corp_advanced_this_turn.duplicate()
-	c.runner_mark_server                = runner_mark_server
-	c.runner_breached_mark_this_turn    = runner_breached_mark_this_turn
-	c.runner_nightmare_archive_count    = runner_nightmare_archive_count
-	c.runner_stole_agenda_last_runner_turn = runner_stole_agenda_last_runner_turn
-	c.klevetnik_disabled_iids              = klevetnik_disabled_iids.duplicate()
-	c.bankhar_chosen_server               = bankhar_chosen_server
-	c.bankhar_first_encounter_done        = bankhar_first_encounter_done
-	# Midnight Sun
-	c.corp_skip_discard_step_this_turn          = corp_skip_discard_step_this_turn
-	c.corp_is_installing                        = corp_is_installing
-	c.runner_bioroid_paid_abilities_suppressed  = runner_bioroid_paid_abilities_suppressed
-	c.run_ice_passed_count                      = run_ice_passed_count
-	c.mitosis_restricted_instance_ids           = mitosis_restricted_instance_ids.duplicate()
-	c.trieste_locked_ice_instance_id            = trieste_locked_ice_instance_id
-	c.corp_action_phase_force_end               = corp_action_phase_force_end
-	c.corp_cards_added_to_archives_this_turn    = corp_cards_added_to_archives_this_turn
-
-	# Transient execution fields — always reset for sim
-	c.current_event_data               = {}
-	c.current_ability_source_card_type = ""
-	c.current_ability_source_card_id   = ""
-	c.current_operation_play_source    = ""
-
-	# ── Listener registry — deep-copy so sim mutations don't bleed back ────────
-	# ability_def dicts are pure JSON data; sharing refs is safe (never mutated).
+	# Listener and modifier entries are copied; their ability definitions are shared.
 	c._event_listeners = {}
 	for event_type in _event_listeners:
 		var cloned_list: Array[Dictionary] = []
 		for entry in (_event_listeners[event_type] as Array):
 			cloned_list.append((entry as Dictionary).duplicate())
 		c._event_listeners[event_type] = cloned_list
-
 	c._state_modifiers = {}
 	for mod_type in _state_modifiers:
 		var cloned_mods: Array[Dictionary] = []
@@ -1940,9 +1831,60 @@ func clone_for_sim() -> GameContext:
 			cloned_mods.append((mod as Dictionary).duplicate())
 		c._state_modifiers[mod_type] = cloned_mods
 
-	c.simulation_mode = true
-	c.amelia_hq_rd_access_count          = amelia_hq_rd_access_count
-	c.ice_rezzed_this_turn_instance_ids  = ice_rezzed_this_turn_instance_ids.duplicate()
-	c.lightning_lab_rezzed_ice_iids      = lightning_lab_rezzed_ice_iids.duplicate()
-	c.corp_hq_used_card_iid              = corp_hq_used_card_iid
+	# Transient per-ability state starts empty in a simulation.
+	c.current_event_data               = {}
+	c.current_ability_source_card_type = ""
+	c.current_ability_source_card_id   = ""
+	c.current_operation_play_source    = ""
+
+	for key in get_meta_list():
+		var value: Variant = get_meta(key)
+		if value is AbilityRegistry:
+			c.set_meta(key, value)
+		elif value is Callable or (value is Object and not (value is InstalledCard or value is CardRecord)):
+			continue   # bound to the real game
+		else:
+			c.set_meta(key, _clone_value(value, remap))
 	return c
+
+
+static func _clone_fields() -> Array[String]:
+	if _clone_field_names.is_empty():
+		for prop in GameContext.new().get_property_list():
+			if (prop["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE) and not CLONE_SKIP.has(prop["name"]):
+				_clone_field_names.append(prop["name"])
+	return _clone_field_names
+
+
+func _index_clone_card(ic: InstalledCard, cards: Dictionary) -> void:
+	if ic == null:
+		return
+	cards[ic.runtime_instance_id] = ic
+	for h in ic.hosted_cards + ic.hosted_runner_resources:
+		_index_clone_card(h as InstalledCard, cards)
+
+
+# Copies one value for clone_for_sim: containers recursively, InstalledCards and
+# Servers swapped for the clone's own copies (cloned on the spot if not in play),
+# everything else shared or copied by value.
+func _clone_value(value: Variant, remap: Dictionary) -> Variant:
+	if value is InstalledCard:
+		var ic := value as InstalledCard
+		var cards: Dictionary = remap["cards"]
+		if not cards.has(ic.runtime_instance_id):
+			cards[ic.runtime_instance_id] = ic.clone()
+		return cards[ic.runtime_instance_id]
+	if value is Server:
+		var clone_srv: Variant = (remap["servers"] as Dictionary).get((value as Server).server_id, null)
+		return clone_srv if clone_srv != null else (value as Server).clone()
+	if value is Array:
+		var arr: Array = (value as Array).duplicate(false)
+		for i in arr.size():
+			arr[i] = _clone_value(arr[i], remap)
+		return arr
+	if value is Dictionary:
+		var d: Dictionary = (value as Dictionary).duplicate(false)
+		for k in d:
+			d[k] = _clone_value(d[k], remap)
+		return d
+	return value

@@ -285,6 +285,35 @@ come up, and it can still appear until 3.1 is done.
 - **Test:** fails if any `GameContext` property isn't copied or listed as skipped, so new fields
   can't silently fall out of simulations.
 
+**Result (2026-12-29):** done.
+- The old hand-written clone copied 126 of the 151 `GameContext` variables. Among the 25 it
+  missed: run-state flags (`run_success_suppressed`, `run_breach_redirect`,
+  `run_breach_extra_accesses`, `run_ice_derezzed_this_run`), per-turn counters
+  (`runner_action_type_counts_this_turn`, `corp_action_type_counts`,
+  `corp_first_three_action_types`), `install_credit_sources`, and the Mélies identity's flip
+  state. A simulation could therefore start from a different game than the real one.
+- `clone_for_sim` now walks the script's variable list and copies every variable that isn't in
+  `GameContext.CLONE_SKIP`. The skip list holds the decision makers, the RNG, the event log, the
+  transient "current ability" fields, and the containers that get their own handling (servers,
+  rig, score areas, lockdown cards, listeners, modifiers). Arrays and dictionaries are copied
+  recursively. Any `InstalledCard` or `Server` reference anywhere in them is remapped to the
+  clone's own copy, so a simulation can't change a real card through a stored reference.
+- Metas: the ability registry is shared, Callables and other objects bound to the real game are
+  left behind, and plain values are copied.
+- `InstalledCard.clone` now also copies `installed_turn`, `is_facedown` and the card's metas.
+- **Tests:** RulesTest 26–28.
+  - Every variable not in `CLONE_SKIP` is marked, then checked in the clone. Every skip name
+    must still exist, so a renamed variable can't hide in the list.
+  - A card stored in both a server and `install_credit_sources` maps to the clone's copy, and
+    changing it leaves the real card alone.
+  - `InstalledCard.clone` keeps every variable.
+- **Speed:** unchanged, 8.2 ms per simulation against 8.6 before.
+- **Suite:** 294 passed, 0 failed, 4 known failures.
+- **Self-play, 20 seeded games (seeds 2300–2343):** no script errors. Runner 13, Corp 7.
+  - Endings: 8 Runner agenda wins, 5 Corp decked (4 HB against Lat, 1 Ob), 4 Corp agenda
+    wins, 3 damage flatlines.
+  - HB decked out in all 4 of its games, which is the Phase 4 problem (step 4.3).
+
 ### 2.4 Self-play report and baseline
 
 - Make `SelfPlayRunner` print one structured line per game (seed, winner, turns, end reason), and
@@ -581,7 +610,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 1.5 | G6 Corp turn order | done |
 | 2.1 | G11 seeded RNG | done |
 | 2.2 | G12 instance ids | done |
-| 2.3 | G10 clone completeness | |
+| 2.3 | G10 clone completeness | done |
 | 2.4 | Self-play report + baseline | |
 | 2.5 | Hygiene | |
 | 3.1 | G1 Big Deal / Regenesis | |
