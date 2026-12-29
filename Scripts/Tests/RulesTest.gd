@@ -11,6 +11,11 @@ extends Control
 #   7. The Runner's threshold follows the game's threshold (6 in starter games)
 #   8. Once the game has ended, a later score check cannot change the result
 #   9. A steal that reaches the threshold wins before Thule's damage flatlines
+#  10. A card effect that makes the Corp draw from an empty R&D: the Runner wins
+#  11. Drawing 2 from a 1-card R&D draws 1, then the Corp loses
+#  12. The Corp's mandatory draw from an empty R&D ends the game, signalled once
+#  13. Runner draws from an empty stack: nothing happens, no loss
+#  14. A game ended by an effect outside a win check is still signalled by run_game
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -49,6 +54,11 @@ func _on_run_pressed() -> void:
 	_test_runner_threshold_follows_game_threshold()
 	_test_first_game_end_stands()
 	await _test_steal_win_beats_thule_flatline()
+	await _test_effect_draw_from_empty_rd_loses()
+	await _test_draw_two_from_one_card_rd()
+	_test_mandatory_draw_from_empty_rd()
+	await _test_runner_draw_from_empty_stack()
+	await _test_run_game_signals_effect_ending()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -191,6 +201,87 @@ func _test_steal_win_beats_thule_flatline() -> void:
 
 	_expect_eq("runner points", ctx.runner_agenda_points(), 7)
 	_expect_eq("winner", ctx.winner, "runner")
+	_log("")
+
+
+func _test_effect_draw_from_empty_rd_loses() -> void:
+	_log("[b]Test 10[/b] — Card effect: Corp draws 1 from an empty R&D")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_deck.clear()
+
+	await tm.interpreter.execute_trigger({"effects": [{"type": "draw_cards",
+		"params": {"subject": "corp", "amount": 1}}]}, ctx)
+
+	_expect_eq("game_over", ctx.game_over, true)
+	_expect_eq("winner", ctx.winner, "runner")
+	_expect_eq("win_reason mentions R&D", "empty R&D" in ctx.win_reason, true)
+	_log("")
+
+
+func _test_draw_two_from_one_card_rd() -> void:
+	_log("[b]Test 11[/b] — Card effect: Corp draws 2 with 1 card in R&D")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_deck.clear()
+	ctx.corp_deck.append(_agenda("last_card", 1))
+	ctx.corp_hand.clear()
+
+	await tm.interpreter.execute_trigger({"effects": [{"type": "draw_cards",
+		"params": {"subject": "corp", "amount": 2}}]}, ctx)
+
+	_expect_eq("cards drawn into HQ", ctx.corp_hand.size(), 1)
+	_expect_eq("winner", ctx.winner, "runner")
+	_log("")
+
+
+func _test_mandatory_draw_from_empty_rd() -> void:
+	_log("[b]Test 12[/b] — Corp's mandatory draw from an empty R&D")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_deck.clear()
+	var signals: Array = []
+	tm.game_over.connect(func(w: String, _r: String) -> void: signals.append(w))
+
+	tm._corp_mandatory_draw()
+	tm._check_win_conditions()
+
+	_expect_eq("winner", ctx.winner, "runner")
+	_expect_eq("game_over signals", signals, ["runner"])
+	_log("")
+
+
+func _test_runner_draw_from_empty_stack() -> void:
+	_log("[b]Test 13[/b] — Runner draws (click and effect) from an empty stack")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.runner_deck.clear()
+	ctx.runner_hand.clear()
+	ctx.runner_clicks = 4
+	ctx.active_player = "runner"
+
+	await tm._do_draw_card("runner")
+	await tm.interpreter.execute_trigger({"effects": [{"type": "draw_cards",
+		"params": {"subject": "runner", "amount": 3}}]}, ctx)
+	tm._check_win_conditions()
+
+	_expect_eq("game_over", ctx.game_over, false)
+	_expect_eq("grip size", ctx.runner_hand.size(), 0)
+	_expect_eq("click spent", ctx.runner_clicks, 3)
+	_log("")
+
+
+func _test_run_game_signals_effect_ending() -> void:
+	_log("[b]Test 14[/b] — Game already ended by an effect: run_game still signals it")
+	var ctx := _make_ctx()
+	var tm  := TurnManager.new(ctx, _ability_registry)
+	ctx.end_game("runner", "Corp had to draw from an empty R&D")
+	var signals: Array = []
+	tm.game_over.connect(func(w: String, r: String) -> void: signals.append([w, r]))
+
+	await tm.run_game(1)
+
+	_expect_eq("game_over signals", signals, [["runner", "Corp had to draw from an empty R&D"]])
 	_log("")
 
 

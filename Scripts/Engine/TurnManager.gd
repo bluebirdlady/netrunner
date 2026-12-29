@@ -96,6 +96,9 @@ func run_game(max_turns: int = 0) -> void:
 			break
 		await _runner_turn()
 		turns_run += 1
+	# A card effect can end the game outside any win check (a flatline or an empty-R&D
+	# draw in a turn-start trigger, say). Check once more so game_over is always signalled.
+	_check_win_conditions()
 
 
 # ── Corp turn ─────────────────────────────────────────────────────────────────
@@ -270,19 +273,12 @@ func _corp_turn() -> void:
 
 
 func _corp_mandatory_draw() -> void:
-	if ctx.corp_deck.is_empty():
-		ctx.send_log("%s deck is empty — %s loses!" % [ctx.corp_name(), ctx.corp_name()])
-		_end_game("runner", "Corp could not draw (empty R&D)")
+	var drawn: Array = ctx.draw_cards("corp", 1)
+	if drawn.is_empty():
+		_check_win_conditions()   # empty R&D: the Corp loses (rule 1.7.2c)
 		return
-		
-	# Pop the clean object directly
-	var drawn: CardRecord = ctx.corp_deck.pop_front() as CardRecord
-	
-	# Package it into the dictionary format your hand structure expects
-	ctx.corp_hand.append({"card_id": drawn.id, "card_record": drawn})
-
 	if not ctx.simulation_mode: emit_signal("hand_changed", "corp")
-	ctx.send_log("%s draws %s." % [ctx.corp_name(), drawn.title])
+	ctx.send_log("%s draws %s." % [ctx.corp_name(), (drawn[0] as CardRecord).title])
 
 
 func _corp_discard_to_hand_limit() -> void:
@@ -920,26 +916,12 @@ func _do_gain_credits(player: String) -> void:
 
 func _do_draw_card(player: String) -> void:
 	_spend_click(player)
-	var deck: Array = ctx.corp_deck if player == "corp" else ctx.runner_deck
-	
-	if deck.is_empty():
-		if player == "corp":
-			_end_game("runner", "Corp could not draw (empty R&D)")
-		else:
-			ctx.send_log("%s deck is empty — cannot draw." % ctx.runner_name())
+	var drawn: Array = ctx.draw_cards(player, 1)
+	if drawn.is_empty():
+		_check_win_conditions()   # empty R&D: the Corp loses; empty stack: nothing happens
 		return
-		
-	# Pop the object asset cleanly
-	var drawn: CardRecord = deck.pop_front() as CardRecord
-	var hand_entry := {"card_id": drawn.id, "card_record": drawn}
-	
-	if player == "corp":
-		ctx.corp_hand.append(hand_entry)
-	else:
-		ctx.runner_hand.append(hand_entry)
-		
 	if not ctx.simulation_mode: emit_signal("hand_changed", player)
-	ctx.send_log("%s draws %s." % [ctx.player_name(player), drawn.title])
+	ctx.send_log("%s draws %s." % [ctx.player_name(player), (drawn[0] as CardRecord).title])
 
 	# Verbal Plasticity: draw 1 extra card on the FIRST click-draw of the runner's turn only.
 	if player == "runner":
@@ -950,13 +932,8 @@ func _do_draw_card(player: String) -> void:
 				var extra: int = 0
 				for mod in mods:
 					extra += (mod as Dictionary).get("value", 0) as int
-				for _i in range(extra):
-					if deck.is_empty():
-						ctx.send_log("%s deck empty — Verbal Plasticity cannot draw extra." % ctx.runner_name())
-						break
-					var extra_card: CardRecord = deck.pop_front() as CardRecord
-					ctx.runner_hand.append({"card_id": extra_card.id, "card_record": extra_card})
-					ctx.send_log("Verbal Plasticity: %s draws %s." % [ctx.runner_name(), extra_card.title])
+				for extra_card in ctx.draw_cards("runner", extra):
+					ctx.send_log("Verbal Plasticity: %s draws %s." % [ctx.runner_name(), (extra_card as CardRecord).title])
 				if not ctx.simulation_mode: emit_signal("hand_changed", player)
 
 

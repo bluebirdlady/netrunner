@@ -130,6 +130,33 @@ present before 1.1:
   loses. Route click draws, the mandatory draw and the ~29 direct `deck.pop_*` sites through it.
 - **Tests:** a card-effect draw from empty R&D ends the game; Runner draws from an empty stack
   do nothing (no loss).
+- **Result (2026-12-29):** done. Suite: 252 passed, 0 failed, 4 known failures.
+  - `GameContext.draw_cards(side, n)` draws one card at a time. When the Corp must draw from an
+    empty R&D, `end_game("runner", ...)` is called (rule 1.7.2c), so drawing 2 from a 1-card
+    R&D draws 1 and then loses. The Runner just stops at an empty stack.
+  - Routed through it: the click draw, the mandatory draw, Verbal Plasticity, the generic
+    `draw_cards` effect (`_draw_cards`), Nico Campaign, Simulation Reset, Charlotte Cacador,
+    Umbrella (both sides), Abaasy, Esâ Afontov, Amanuensis and Gourmand.
+  - Two Runner bugs fixed along the way: Esâ Afontov drew from the bottom of the stack, and
+    Amanuensis cast stack cards to `Dictionary`, adding nulls to the grip.
+  - The audit's "29 pop sites" count includes mills, reveals, set-asides (Deep Dive,
+    Cataloguer, AU Co., Sabotage, Basalt Spire), Malapert (moves a card to HQ, not a draw),
+    and opening hands and mulligans (Main.gd, SelfPlayRunner.gd). None of these are draws.
+  - Optional draws stay safe: `draw_cards_optional` and Umbrella check the deck first.
+    Fully Operational still lets the Corp choose "draw 2" from a short R&D, which loses under
+    the rules. Making the AI avoid that is Phase 4 work (see 4.4).
+  - RulesTest tests 10-13: an effect draw from an empty R&D, draw 2 from a 1-card R&D, the
+    mandatory draw (signalled once), and Runner draws from an empty stack.
+  - Self-play turned up a gap: when an effect ended the game outside a win check (here, a
+    turn-start draw from an empty R&D), `run_game` left its loop without emitting `game_over`,
+    so self-play recorded the game as "?" with no winner. `run_game` now runs
+    `_check_win_conditions()` once after the loop (RulesTest test 14).
+  - Self-play after the fix, 20 games: every game recorded a result. Runner 19, Corp 1. Endings:
+    15 Runner agenda points, 4 Corp decking (all HB vs Lat), 1 Corp agenda points. Script errors
+    are only from 3.5b (13) and 3.5c (1).
+  - Still open: after a mid-turn ending, the rest of that turn's steps still run (the log
+    shows the Corp rezzing a card after decking). It doesn't change the result. Fold it into
+    1.5, which reorders the turn steps anyway.
 
 ### 1.4 Flatline timing (G8)
 
@@ -144,6 +171,8 @@ present before 1.1:
 - Reorder `TurnManager.gd:167-177` to rule 5.6.1: gain allotted clicks, rez window /
   turn-start triggers, then the mandatory draw.
 - **Test:** a turn-start trigger fires before the mandatory draw.
+- Also stop a turn's remaining steps once the game has ended mid-turn (found in step 1.3:
+  the Corp rezzed a card after decking). **Test:** nothing runs after a turn-start ending.
 
 **Phase 1 gate:** headless suite green; a 20-game batch completes with no empty-grip endings and
 no script errors in the log.
@@ -303,6 +332,8 @@ hand-made positions, so the bugs can't come back unseen.
   (`:904-925`, `:988`) when R&D is below a few cards.
 - **Test:** a projected draw adds a card that can then be installed; with 2 cards left in R&D,
   "draw" scores below "gain a credit".
+- Also make the Corp's mode choices avoid decking: Fully Operational's "draw 2" and any
+  optional draw when R&D is shorter than the draw (found in step 1.3).
 
 ### 4.5 ICE costs and strength (A6, A7)
 
@@ -443,7 +474,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 1.1 | A5 empty-grip loss + headless test runner | done |
 | 1.1b | Repair the 27 stale tests | done |
 | 1.2 | G7 win-check helper | done |
-| 1.3 | G5 draw function / decking | |
+| 1.3 | G5 draw function / decking | done |
 | 1.4 | G8 flatline timing | |
 | 1.5 | G6 Corp turn order | |
 | 2.1 | G11 seeded RNG | |

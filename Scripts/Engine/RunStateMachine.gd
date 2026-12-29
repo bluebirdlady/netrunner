@@ -1396,12 +1396,8 @@ func _access_card(card: Variant) -> void:
 					ctx.corp_discard.append(card_record)
 					ctx.send_log("Gourmand: trashes %s." % card_record.title)
 					# Draw 1 card
-					if not ctx.runner_deck.is_empty():
-						var gm_draw: CardRecord = ctx.runner_deck.pop_front() as CardRecord
-						ctx.runner_hand.append({"card_id": gm_draw.id, "card_record": gm_draw})
+					if not ctx.draw_cards("runner", 1).is_empty():
 						ctx.send_log("Gourmand: %s draws 1 card." % ctx.runner_name())
-					else:
-						ctx.send_log("Gourmand: stack is empty — no draw.")
 					await ctx.notify_event("runner_trashes_during_breach", {
 						"card_id":   card_record.id,
 						"server_id": (card as InstalledCard).server_id if card is InstalledCard else ""

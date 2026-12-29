@@ -3075,13 +3075,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					await ctx.notify_event("hardware_trashed", {
 						"card_id": self_card.card_id, "source": "runner"
 					}, self)
-				# Draw 1 card for the Corp
-				if not ctx.corp_deck.is_empty():
-					var drawn: CardRecord = ctx.corp_deck.pop_front() as CardRecord
-					ctx.corp_hand.append({"card_id": drawn.id, "card_record": drawn})
-					ctx.send_log("%s draws %s (Nico Campaign)." % [ctx.corp_name(), drawn.title])
-				else:
-					ctx.send_log("%s deck is empty — cannot draw from Nico Campaign." % ctx.corp_name())
+				# Draw 1 card for the Corp (from an empty R&D, the Corp loses)
+				for nc_drawn in ctx.draw_cards("corp", 1):
+					ctx.send_log("%s draws %s (Nico Campaign)." % [ctx.corp_name(), (nc_drawn as CardRecord).title])
 
 		"lose_clicks_next_turn":
 			var subject: String = params.get("subject", "runner")
@@ -7626,11 +7622,8 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 							ctx.runner_discard.append(abasy_cr)
 						ctx.send_log("[Abaasy] Trashes %s from grip." % (abasy_cr.title if abasy_cr != null else "card"))
 						# Draw 1 card
-						if not ctx.runner_deck.is_empty():
-							var abasy_drawn: CardRecord = ctx.runner_deck.pop_front() as CardRecord
-							if abasy_drawn != null:
-								ctx.runner_hand.append({"card_id": abasy_drawn.id, "card_record": abasy_drawn})
-								ctx.send_log("[Abaasy] %s draws %s." % [ctx.runner_name(), abasy_drawn.title])
+						for abasy_drawn in ctx.draw_cards("runner", 1):
+							ctx.send_log("[Abaasy] %s draws %s." % [ctx.runner_name(), (abasy_drawn as CardRecord).title])
 
 		# ── Parhelion: Katorga Breakout ───────────────────────────────────────────
 
@@ -7774,12 +7767,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.corp_deck.shuffle()
 				ctx.send_log("[Simulation Reset] Shuffled %d card(s) from Archives into R&D." % sr_shuffled)
 				# Step 3: Draw same count
-				var sr_drawn: int = 0
-				for _sr_k in range(mini(sr_trashed, ctx.corp_deck.size())):
-					var sr_drawn_card: CardRecord = ctx.corp_deck.pop_front() as CardRecord
-					if sr_drawn_card != null:
-						ctx.corp_hand.append({"card_id": sr_drawn_card.id, "card_record": sr_drawn_card})
-						sr_drawn += 1
+				var sr_drawn: int = ctx.draw_cards("corp", sr_trashed).size()
 				ctx.send_log("[Simulation Reset] %s draws %d card(s)." % [ctx.corp_name(), sr_drawn])
 
 		# ── Parhelion: Hybrid Release ─────────────────────────────────────────────
@@ -8308,12 +8296,8 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				esa_use = true   # AI: always use — draw + sabotage 2 is strong
 			if esa_use:
 				# Draw 1 card
-				if not ctx.runner_deck.is_empty():
-					var esa_card: CardRecord = ctx.runner_deck.pop_back()
-					ctx.runner_hand.append({"card_id": esa_card.id, "card_record": esa_card})
+				if not ctx.draw_cards("runner", 1).is_empty():
 					ctx.send_log("[Esâ Afontov] %s draws 1 card." % ctx.runner_name())
-				else:
-					ctx.send_log("[Esâ Afontov] Stack is empty — no card drawn.")
 				# Sabotage 2
 				await execute_trigger({
 					"effects": [{"type": "sabotage", "params": {"amount": 2}}]
@@ -14485,11 +14469,8 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			ctx.corp_credits += 4
 			ctx.send_log("Charlotte Cacador: removed 1 advancement. %s gains 4[credit] and draws 1." % ctx.corp_name())
 			# Draw 1 card
-			if not ctx.corp_deck.is_empty():
-				var rsae_drawn: CardRecord = ctx.corp_deck.pop_front() as CardRecord
-				if rsae_drawn != null:
-					ctx.corp_hand.append({"card_id": rsae_drawn.id, "card_record": rsae_drawn})
-					ctx.send_log("%s draws %s." % [ctx.corp_name(), rsae_drawn.title])
+			for rsae_drawn in ctx.draw_cards("corp", 1):
+				ctx.send_log("%s draws %s." % [ctx.corp_name(), (rsae_drawn as CardRecord).title])
 
 		# ── Warm Reception: derez self and 1 other rezzed card (if no ice on server) ─
 
@@ -14792,13 +14773,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			var ama_spend: int = mini(ama_tags_removed, ama_available)
 			ama_self.remove_counter("power", ama_spend)
 			var ama_draw: int = ama_spend * 2
-			for _ama_i in range(ama_draw):
-				if ctx.runner_deck.is_empty():
-					break
-				var ama_top: Dictionary = ctx.runner_deck.pop_front() as Dictionary
-				ctx.runner_hand.append(ama_top)
+			var ama_drawn: int = ctx.draw_cards("runner", ama_draw).size()
 			ctx.send_log("Amanuensis: spent %d power counter(s) — %s draws %d card(s)." % [
-				ama_spend, ctx.runner_name(), mini(ama_draw, ama_draw)])
+				ama_spend, ctx.runner_name(), ama_drawn])
 
 		# ── AI Set: on-pass ice and trojan effects ──────────────────────────────
 
@@ -17390,23 +17367,8 @@ func _trash_installed_card(card: InstalledCard, ctx: GameContext) -> void:
 	ctx.send_log("Trashed installed card: %s" % card.display_name())
 
 func _draw_cards(subject: String, amount: int, ctx: GameContext) -> void:
-	var deck: Array
-	var hand: Array
-	if subject == "corp":
-		deck = ctx.corp_deck
-		hand = ctx.corp_hand
-	else:
-		deck = ctx.runner_deck
-		hand = ctx.runner_hand
-	var drawn := 0
-	for i in range(amount):
-		if deck.is_empty():
-			ctx.send_log("%s deck empty — cannot draw." % ctx.player_name(subject))
-			break
-		var card: CardRecord = deck.pop_front() as CardRecord
-		hand.append({"card_id": card.id, "card_record": card})
-		drawn += 1
-	ctx.send_log("%s draws %d card(s)." % [ctx.player_name(subject), drawn])
+	var drawn: Array = ctx.draw_cards(subject, amount)
+	ctx.send_log("%s draws %d card(s)." % [ctx.player_name(subject), drawn.size()])
 
 
 # ── Play-operation-from-HQ shared implementation ─────────────────────────────

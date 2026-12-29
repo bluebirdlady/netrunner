@@ -129,9 +129,7 @@ func process(action: Dictionary, encounter: EncounterState,
 					else:
 						umb_corp_draw = true  # AI: always draw
 					if umb_corp_draw:
-						var umb_cr: CardRecord = ctx.corp_deck.pop_front() as CardRecord
-						if umb_cr != null:
-							ctx.corp_hand.append({"card_id": umb_cr.id, "card_record": umb_cr})
+						if not ctx.draw_cards("corp", 1).is_empty():
 							ctx.send_log("[Umbrella] %s draws 1 card." % ctx.corp_name())
 				# Runner may draw 1 card
 				if not ctx.runner_deck.is_empty():
@@ -143,9 +141,7 @@ func process(action: Dictionary, encounter: EncounterState,
 					else:
 						umb_run_draw = true  # AI: always draw
 					if umb_run_draw:
-						var umb_rr: CardRecord = ctx.runner_deck.pop_front() as CardRecord
-						if umb_rr != null:
-							ctx.runner_hand.append({"card_id": umb_rr.id, "card_record": umb_rr})
+						if not ctx.draw_cards("runner", 1).is_empty():
 							ctx.send_log("[Umbrella] %s draws 1 card." % ctx.runner_name())
 			await ctx.check_outside_credits_trigger(interpreter)
 			return umb_ok

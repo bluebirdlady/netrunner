@@ -1106,6 +1106,33 @@ func end_game(who: String, reason: String) -> void:
 	winner     = who
 	win_reason = reason
 
+
+# ── Drawing (rule 1.7.2c) ─────────────────────────────────────────────────────
+# Every draw goes through draw_cards(). Cards are drawn one at a time. When the
+# Corp must draw from an empty R&D it loses (rule 1.7.2c), so drawing 2 from a
+# 1-card R&D draws 1 and then ends the game. When the Runner's stack is empty the
+# Runner just stops drawing. Returns the CardRecords drawn; callers log and
+# signal. Optional draws ("may draw") should check the deck first: choosing to
+# draw from an empty R&D loses the game.
+func draw_cards(side: String, amount: int) -> Array:
+	var deck: Array = corp_deck if side == "corp" else runner_deck
+	var hand: Array = corp_hand if side == "corp" else runner_hand
+	var drawn: Array = []
+	for _i in range(amount):
+		if game_over:
+			break
+		if deck.is_empty():
+			if side == "corp":
+				send_log("%s must draw from an empty R&D — %s loses!" % [corp_name(), corp_name()])
+				end_game("runner", "%s had to draw from an empty R&D" % corp_name())
+			else:
+				send_log("%s's stack is empty — cannot draw." % runner_name())
+			break
+		var card: CardRecord = deck.pop_front() as CardRecord
+		hand.append({"card_id": card.id, "card_record": card})
+		drawn.append(card)
+	return drawn
+
 # ── Threat ────────────────────────────────────────────────────────────────────
 # "Threat level" is the runner's current agenda point total.
 # Cards with "threat X" abilities are active whenever threat_level() >= X.
