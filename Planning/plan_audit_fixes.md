@@ -262,6 +262,20 @@ come up, and it can still appear until 3.1 is done.
 - Replace the milliseconds + `randi() % 1000` id in `InstalledCard.gd:54` with a per-game counter,
   so `register_listener` (`GameContext.gd:824`) never drops a card on a collision. This is also
   needed for 2.1's identical-replay test.
+- **Result (2026-12-29):** done. Suite: 284 passed, 0 failed, 4 known failures.
+  - `InstalledCard.next_instance_id(prefix)` uses a static counter, giving `<prefix>_<n>`.
+    `make_runtime_instance` uses it instead of milliseconds + `randi() % 1000`, which collided
+    when cards were made in the same millisecond. `reset_instance_ids()` runs at game setup in
+    SelfPlayRunner and Main.gd.
+  - The 12 listener and instance ids that card effects built from `ctx.rng.randi()` (Stargate,
+    Khusyuk, Trick Shot, Joy Ride, ...) use the counter too. Making an id no longer consumes
+    the game's random numbers.
+  - Nothing parses the id format. The fixed identity ids (`identity_runner`, ...) are unchanged.
+  - Replay checks: seed 4242 run twice gave identical logs (242 lines). Game 2 of a
+    `--seed 500 --batch 2` run matched a lone `--seed 501` game line for line (225 lines), so
+    any game in a batch can be replayed alone.
+  - RulesTest tests 24-25: 2,000 instances made at once are all unique, two copies of a card
+    both register listeners, and ids repeat after a reset.
 
 ### 2.3 Complete simulation clones (G10)
 
@@ -566,7 +580,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 1.4 | G8 flatline timing | done |
 | 1.5 | G6 Corp turn order | done |
 | 2.1 | G11 seeded RNG | done |
-| 2.2 | G12 instance ids | |
+| 2.2 | G12 instance ids | done |
 | 2.3 | G10 clone completeness | |
 | 2.4 | Self-play report + baseline | |
 | 2.5 | Hygiene | |

@@ -48,10 +48,22 @@ var hosted_corp_cards: Array = []   # Array[CardRecord]
 # Reset to false (faceup) at the start of each Runner turn.
 var is_facedown: bool = false
 
+# ── Instance ids (plan step 2.2) ──────────────────────────────────────────────
+# Ids come from a counter, not the clock: they never collide within a run (a
+# collision made register_listener drop the second card), and a seeded game
+# replays with the same ids. Game setup calls reset_instance_ids().
+static var _next_instance_number: int = 0
+
+static func next_instance_id(prefix: String) -> String:
+	_next_instance_number += 1
+	return "%s_%d" % [prefix, _next_instance_number]
+
+static func reset_instance_ids() -> void:
+	_next_instance_number = 0
+
 static func make_runtime_instance(record: CardRecord, srv_id: String, srv_zone: String, rezzed: bool = false) -> InstalledCard:
 	var c = InstalledCard.make(record, srv_id, srv_zone, rezzed)
-	# Assign clean global UUID or structural numeric string
-	c.runtime_instance_id = "%s_%d_%d" % [record.id, Time.get_ticks_msec(), randi() % 1000]
+	c.runtime_instance_id = next_instance_id(record.id)
 	return c
 
 # ── Construction ──────────────────────────────────────────────────────────────

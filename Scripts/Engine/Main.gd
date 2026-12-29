@@ -44,6 +44,7 @@ func _ready_standalone() -> void:
 func _init_and_start() -> void:
 	ctx = GameContext.new()
 	ctx.seed_rng(randi())   # plan step 2.1: one seeded rng per game
+	InstalledCard.reset_instance_ids()   # plan step 2.2
 	print("Main: game seed %d" % ctx.rng_seed)
 	ability_registry = AbilityRegistry.new()
 	if not ability_registry.load_from_file("res://Data/abilities.json"):

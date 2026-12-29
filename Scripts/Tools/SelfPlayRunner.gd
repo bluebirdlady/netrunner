@@ -314,6 +314,7 @@ func _run_game_with_registry(ab: AbilityRegistry) -> void:
 	# global generator, reseeded per game so the AI's choices replay too.
 	_game_seed = _seed_base + _batch_index
 	_ctx.seed_rng(_game_seed)
+	InstalledCard.reset_instance_ids()   # plan step 2.2: ids replay with the seed
 	seed(hash(["ai", _game_seed]))
 	_ctx.corp_credits   = 5
 	_ctx.runner_credits = 5

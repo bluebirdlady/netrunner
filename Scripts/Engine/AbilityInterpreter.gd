@@ -1361,7 +1361,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 		"stargate_run":
 			# Stargate: [click]: Run R&D. If successful, instead of breaching R&D,
 			# reveal the top 3 cards of R&D and trash 1 of them.
-			var sg_lid: String = "stargate_%d" % ctx.rng.randi()
+			var sg_lid: String = InstalledCard.next_instance_id("stargate")
 			ctx.register_listener("successful_run", sg_lid, {
 				"effects": [{"type": "set_substitute_breach_effect",
 					"params": {"effects": [{"type": "reveal_top_rd_n_trash_1", "params": {"amount": 3}}]}}]
@@ -1918,7 +1918,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if khrun_rsm == null:
 				push_error("AbilityInterpreter: khusyuk_run — no run_state_machine")
 				return
-			var khrun_lid: String = "khusyuk_%d" % ctx.rng.randi()
+			var khrun_lid: String = InstalledCard.next_instance_id("khusyuk")
 			ctx.register_listener("successful_run", khrun_lid, {
 				"effects": [{"type": "set_substitute_breach_effect",
 					"params": {"effects": [{"type": "khusyuk_breach"}]}}]
@@ -2016,7 +2016,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_server"):
 				ahbp_server = await ctx.runner_decision_maker.choose_server(ahbp_allowed, ctx)
 			# Register encounter_ice listener to track the last ice encountered
-			var ahbp_lid: String = "ahbp_%d" % ctx.rng.randi()
+			var ahbp_lid: String = InstalledCard.next_instance_id("ahbp")
 			ctx.register_listener("encounter_ice", ahbp_lid, {
 				"effects": [{"type": "ahbp_track_last_ice"}]
 			})
@@ -2615,7 +2615,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 			# Register a one-shot successful_run listener that sets the redirect fields.
 			# Uses a unique listener ID so cleanup is precise.
-			var rwbr_lid := "breach_redir_%s" % str(ctx.rng.randi())
+			var rwbr_lid := InstalledCard.next_instance_id("breach_redir")
 			ctx.register_listener("successful_run", rwbr_lid, {
 				"effects": [
 					{
@@ -2655,7 +2655,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# 2. Register one-shot successful_run listener to redirect breach to R&D.
 			# Threat 3: add +1 extra access on the redirected R&D breach.
 			var eru_extra: int = 1 if ctx.threat_level() >= 3 else 0
-			var eru_lid := "eru_redir_%s" % str(ctx.rng.randi())
+			var eru_lid := InstalledCard.next_instance_id("eru_redir")
 			ctx.register_listener("successful_run", eru_lid, {
 				"effects": [{
 					"type": "set_breach_redirect",
@@ -14922,7 +14922,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# +1 bonus access on HQ this run
 			ctx.run_modifiers["bonus_access"] = ctx.run_modifiers.get("bonus_access", 0) + 1
 			# Register one-shot successful_run hook: take 1 tag
-			var efa_lid := "efa_listener_%s" % str(ctx.rng.randi())
+			var efa_lid := InstalledCard.next_instance_id("efa_listener")
 			ctx.register_listener("successful_run", efa_lid, {
 				"effects": [{"type": "efa_on_success"}]
 			})
@@ -15005,7 +15005,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			pa_ic.card_id       = pa_pick.id
 			pa_ic.card_record   = pa_pick
 			pa_ic.is_rezzed     = true
-			pa_ic.runtime_instance_id = "pa_ic_%s" % str(ctx.rng.randi())
+			pa_ic.runtime_instance_id = InstalledCard.next_instance_id("pa_ic")
 			ctx.runner_rig.append(pa_ic)
 			ctx.send_log("Privileged Access: installs %s from heap for %dcr." % [pa_pick.title, pa_install_cost])
 			# Fire on_rez
@@ -15044,7 +15044,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 								pa_prog_ic.card_id       = pa_prog.id
 								pa_prog_ic.card_record   = pa_prog
 								pa_prog_ic.is_rezzed     = true
-								pa_prog_ic.runtime_instance_id = "pa_prog_%s" % str(ctx.rng.randi())
+								pa_prog_ic.runtime_instance_id = InstalledCard.next_instance_id("pa_prog")
 								ctx.runner_rig.append(pa_prog_ic)
 								ctx.send_log("Privileged Access (Threat 3): installs %s for %dcr." % [pa_prog.title, pa_prog_cost])
 								if pa_ab_reg != null:
@@ -15253,7 +15253,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.remove_meta("trick_shot_pending")
 				return
 			# Hook: listen for successful_run on rd
-			var ts_listener_id := "trick_shot_listener_%s" % str(ctx.rng.randi())
+			var ts_listener_id := InstalledCard.next_instance_id("trick_shot_listener")
 			ctx.register_listener("successful_run", ts_listener_id, {
 				"effects": [{"type": "trick_shot_on_success"}]
 			})
@@ -15304,7 +15304,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.remove_meta("burner_pending")
 				return
 			# One-shot access hook: replace normal breach with burner reveal
-			var br_lid := "burner_listener_%s" % str(ctx.rng.randi())
+			var br_lid := InstalledCard.next_instance_id("burner_listener")
 			ctx.register_listener("successful_run", br_lid, {
 				"effects": [{"type": "burner_on_success"}]
 			})
@@ -15391,7 +15391,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 							woo_ic.card_id       = woo_chosen_cr.id
 							woo_ic.card_record   = woo_chosen_cr
 							woo_ic.is_rezzed     = true
-							woo_ic.runtime_instance_id = "woo_ic_%s" % str(ctx.rng.randi())
+							woo_ic.runtime_instance_id = InstalledCard.next_instance_id("woo_ic")
 							ctx.runner_rig.append(woo_ic)
 							ctx.send_log("Window of Opportunity: installed %s." % woo_chosen_cr.title)
 							# Fire on_rez if present
@@ -16857,7 +16857,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		"joy_ride_run_rd":
 			# Joy Ride (TAI Runner event): Run R&D. If successful, draw 5 cards.
-			var jr_lid := "joy_ride_listener_%s" % str(ctx.rng.randi())
+			var jr_lid := InstalledCard.next_instance_id("joy_ride_listener")
 			ctx.register_listener("successful_run", jr_lid, {
 				"effects": [{"type": "draw_cards", "params": {"subject": "runner", "amount": 5}}]
 			})

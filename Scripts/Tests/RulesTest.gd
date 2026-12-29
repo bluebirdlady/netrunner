@@ -25,6 +25,8 @@ extends Control
 #  21. choose_card_from_hand takes (cards, ctx, opts) everywhere (plan step 3.5c)
 #  22. The same seed gives the same shuffles and random picks (plan step 2.1)
 #  23. A simulation clone doesn't advance the game's rng, and clones get distinct seeds
+#  24. Instance ids are unique, so two copies of a card both register listeners (plan 2.2)
+#  25. Instance ids repeat after reset_instance_ids(), so a seeded game replays its ids
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -77,6 +79,8 @@ func _on_run_pressed() -> void:
 	await _test_choose_card_from_hand_with_opts()
 	_test_seed_replays_randomness()
 	_test_sim_clone_leaves_game_rng_alone()
+	_test_instance_ids_unique()
+	_test_instance_ids_replay()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -465,6 +469,38 @@ func _test_sim_clone_leaves_game_rng_alone() -> void:
 	_expect_eq("game rng unaffected by cloning", [a_first, a.rng.randi()], [b_first, b.rng.randi()])
 	_expect_eq("clones get distinct seeds", clone_1.rng_seed != clone_2.rng_seed, true)
 	_expect_eq("clones differ from the game seed", clone_1.rng_seed != a.rng_seed, true)
+	_log("")
+
+
+func _test_instance_ids_unique() -> void:
+	_log("[b]Test 24[/b] — 2,000 instances made at once; two copies of one card register")
+	var rec := _agenda("same_card", 1)
+	var seen: Dictionary = {}
+	for i in 2000:
+		seen[InstalledCard.make_runtime_instance(rec, "remote_0", "root").runtime_instance_id] = true
+	_expect_eq("unique ids", seen.size(), 2000)
+
+	var ctx := _make_ctx()
+	var copy_a := InstalledCard.make_runtime_instance(rec, "remote_0", "root")
+	var copy_b := InstalledCard.make_runtime_instance(rec, "remote_1", "root")
+	ctx.register_listener("corp_turn_start", copy_a.runtime_instance_id, {"effects": []})
+	ctx.register_listener("corp_turn_start", copy_b.runtime_instance_id, {"effects": []})
+	_expect_eq("both copies registered", (ctx._event_listeners["corp_turn_start"] as Array).size(), 2)
+	_log("")
+
+
+func _test_instance_ids_replay() -> void:
+	_log("[b]Test 25[/b] — reset_instance_ids(), make 3 cards, twice")
+	var rec := _agenda("replay_card", 1)
+	var runs: Array = []
+	for _r in 2:
+		InstalledCard.reset_instance_ids()
+		var ids: Array = []
+		for _i in 3:
+			ids.append(InstalledCard.make_runtime_instance(rec, "remote_0", "root").runtime_instance_id)
+		runs.append(ids)
+	_expect_eq("same ids after reset", runs[0], runs[1])
+	_expect_eq("format", runs[0][0], "replay_card_1")
 	_log("")
 
 
