@@ -1,9 +1,0 @@
-{
-  "w_hq_bare_penalty": 18.571300471802537,
-  "w_breached_multi_ice_penalty": 3.12621039995222,
-  "w_phase_econ_mult": 6.0,
-  "w_rd_bare_penalty": 0.0,
-  "w_breached_1ice_penalty": 40.0,
-  "w_proven_access_boost": 0.0,
-  "mcts_iterations": 95
-}

@@ -12,7 +12,8 @@ Options:
     --config    path              Path to weights_config.json (default: weights_config.json)
     --godot     path              Path to Godot executable (default: godot)
     --project   path              Path to Godot project root (default: ..)
-    --log       path              CSV log output (default: tuner_log.csv)
+    --log       path              CSV log output (default: logs/<side>_<date>_<time>.csv,
+                                  a new file per run so earlier runs are kept)
     --best      path              Best weights JSON output (default: best_weights.json)
     --seed      N                 Random seed for reproducibility (default: 42)
     --restarts  N                 CMA-ES restarts (default: 1)
@@ -259,7 +260,8 @@ def main():
     parser.add_argument("--config",  default=str(Path(__file__).parent / "weights_config.json"))
     parser.add_argument("--godot",   default="godot")
     parser.add_argument("--project", default=str(Path(__file__).parent.parent))
-    parser.add_argument("--log",     default=str(Path(__file__).parent / "tuner_log.csv"))
+    parser.add_argument("--log",     default=None,
+                         help="CSV log path (default: tuner/logs/<side>_<date>_<time>.csv)")
     parser.add_argument("--best",    default=str(Path(__file__).parent / "best_weights.json"))
     parser.add_argument("--seed",    type=int, default=42)
     parser.add_argument("--restarts",type=int, default=1)
@@ -291,6 +293,11 @@ def main():
     if fixed_weights:
         print(f"Fixed params:   {fixed_weights}")
 
+    if args.log is None:
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        args.log = str(Path(__file__).parent / "logs" / f"{args.side}_{stamp}.csv")
+    Path(args.log).parent.mkdir(parents=True, exist_ok=True)
+    print(f"Logging to {args.log}")
     logger       = TunerLogger(args.log, names)
     best_fitness = -1e9
     best_x       = list(x0)

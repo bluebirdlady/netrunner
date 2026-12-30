@@ -357,7 +357,35 @@ come up, and it can still appear until 3.1 is done.
   (`evolutionary_tuner.py:234`).
 - Doing this now keeps the self-play runs from here on out of `git status`.
 
+**Result (2026-12-30):** done.
+- **Translation files:** Godot was importing every CSV as a translation table and writing
+  `.translation` files next to it. Those were 86 of the tracked generated files, and the reason
+  `--import` kept dirtying the tree.
+  - The 23 data CSVs (`Sets/`, the root `coverage_*.csv`, `Data/Game_Rules/card_rulings.csv`)
+    now use Godot's `keep` importer, so they stay plain files.
+  - `tuner/`, `Planning/` and `DeckAnalysis/` have a `.gdignore`, so Godot skips them. Nothing
+    in the game loads from Planning or DeckAnalysis. Self-play still reads
+    `res://tuner/best_weights.json`, because a `.gdignore` only affects the editor's import scan.
+  - The 86 `.translation` files and two now-unused `.csv.import` files are deleted, and
+    `*.translation` is ignored. A fresh `godot --import` recreates none of them.
+  - The two tools that read these CSVs (`AICoverageAuditor`, `BanListManager`) use
+    `FileAccess`, so the change doesn't affect them.
+- **Untracked, still on disk, now ignored:** 14 `selfplay*.log` files, `test_out.txt`,
+  `test_err.txt`, 10 `tuner/_current_weights*.json`, 12 `DeckAnalysis/cache/*.rds` and 9 editor
+  `*.tmp` files. Also ignored: `logs/` and `__pycache__/`.
+- **Tuner logs:** `evolutionary_tuner.py` writes each run to a new
+  `tuner/logs/<side>_<date>_<time>.csv` unless `--log` is given. The old `tuner_log.csv` and
+  `corp_tuner_log.csv` are kept as history. Checked with a stand-in `cma` module, since `cma`
+  isn't installed on this machine.
+- **Noticed, left for Phase 7:** `--best` defaults to `best_weights.json` for both sides. That's
+  why `best_weights.json` holds Corp weights. See step 7.8.
+- **Checks:** suite 301 passed, 0 failed, 4 known failures. Self-play seed 2310 replays exactly
+  and loads its 7 weights.
+
 **Phase 2 gate:** identical replays from a seed; baseline recorded.
+
+**Phase 2 gate check (2026-12-30): met.** Replays from a seed are identical (2.1–2.3), the
+baseline is recorded in [audit_fix_log.md](audit_fix_log.md) (2.4), and the suite is green.
 
 ---
 
@@ -594,6 +622,9 @@ All in `tuner/evolutionary_tuner.py` unless noted.
    missing-breaker weight, early-credit curve) as tunable weights, and unpin the Corp weights in
    `weights_config.json` that the model changes make meaningful.
 7. Update `Planning/plan_evolutionary_ai_tuner.md` to describe the new design.
+8. Give each side its own best-weights file (`best_corp_weights.json`, `best_runner_weights.json`)
+   and have `selfplay_report.py` take one of each. Today `--best` defaults to
+   `best_weights.json` whichever side is tuned (found in 2.5).
 
 **Phase 7 gate:** a full tuner run whose re-tested best beats the Phase 6 checkpoint by more than
 the seed-to-seed noise band, measured on held-out seeds.
@@ -637,7 +668,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 2.2 | G12 instance ids | done |
 | 2.3 | G10 clone completeness | done |
 | 2.4 | Self-play report + baseline | done |
-| 2.5 | Hygiene | |
+| 2.5 | Hygiene | done |
 | 3.1 | G1 Big Deal / Regenesis | |
 | 3.2 | G2 identity keys | |
 | 3.3 | G3 missing handlers | |
