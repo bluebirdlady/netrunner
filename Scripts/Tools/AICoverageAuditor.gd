@@ -1,10 +1,24 @@
 extends Node
 
 # ── AICoverageAuditor ─────────────────────────────────────────────────────────
-# Audits AI coverage for all cards in a set CSV file and writes a summary CSV.
+# Audits every card in a set CSV file and writes a coverage CSV with two separate
+# judgements: whether the engine implements the card's rules, and how the AI models it.
 #
 # Usage:
 #   godot --headless res://Scenes/CoverageAuditor.tscn -- <input.csv> <output.csv>
+#   godot --headless res://Scenes/CoverageAuditor.tscn -- --all
+#       (rewrites res://coverage_<set>.csv for every res://Sets/<set>.csv)
+#
+# RulesTest 67 fails when a committed coverage CSV differs from what this tool writes,
+# so after changing abilities.json, the AI tables below or RULES_LIMITS, rerun --all.
+#
+# Rules column
+# ─────────────────────────────────────────────────────────────────────────────
+#   Handled  — the card has an abilities.json entry (every effect, condition and key
+#              in it has a handler: RulesTest 42), or engine code handles it by id,
+#              and no limit is recorded. Not a card-by-card check against the text.
+#   Partial  — a known gap between the card text and the engine; see RULES_LIMITS.
+#   Missing  — card text but no abilities.json entry and no engine code for it.
 #
 # Paths can be:
 #   res://Sets/system_gateway.csv   (Godot resource path)
@@ -40,6 +54,22 @@ extends Node
 # ─────────────────────────────────────────────────────────────────────────────
 
 const AiCardHints = preload("res://Scripts/AI/AiCardHints.gd")
+
+# Known gaps between a card's text and what the engine does, as card id -> note.
+# Each comes from the plan (Planning/plan_audit_fixes.md); remove an entry once fixed.
+const RULES_LIMITS: Dictionary = {
+	"ansel_1_0": "Subroutine data doesn't match the card text: trashes only a resource, installs only ice from HQ, and ends the run instead of stopping steals and trashes (plan step 3.7)",
+	"tao_salonga_telepresence_magician": "Ice swap only offers ice in the same server; the card allows any 2 pieces (plan step 3.2)",
+	"zahya_sadeghi_versatile_smuggler": "Fires when the breach ends rather than when the run ends (plan step 3.2)",
+	"remastered_edition": "Hosted-counter ability is modelled as a click action; on the card it costs no click (plan step 3.3c)",
+	"project_yagi_uda": "Hosted-counter ability costs a click here and needs a run in progress; the run's paid-ability window may not offer it (plan steps 3.3d, 6.3)",
+	"transport_monopoly": "Ability needs a run in progress; the run's paid-ability window may not offer it (plan steps 3.3d, 6.3)",
+	"cohort_guidance_program": "\"Trash 1 card from HQ: gain 2 and draw 1\" still pays with an empty HQ (plan step 3.3c)",
+	"drafter": "Installs into a new remote or the attacked server only (plan step 3.3c)",
+	"keiko": "The \"spend credits from a companion\" half isn't implemented: no event for spending hosted credits (plan step 3.3d)",
+	"trickster_taka": "Its credits can pay for programs and hardware at any time, not only programs during runs (plan step 3.3d)",
+	"curupira": "Gains a counter when any ice is fully broken during the encounter, not only by Curupira (plan step 3.3d)",
+}
 
 # ── Static coverage tables ────────────────────────────────────────────────────
 
@@ -111,60 +141,116 @@ const LEGACY_RUN: Array  = [
 
 func _ready() -> void:
 	var args: Array = OS.get_cmdline_user_args()
-	var raw_in:  String = args[0] if args.size() >= 1 else "Sets/system_gateway.csv"
-	var raw_out: String = args[1] if args.size() >= 2 else "coverage_output.csv"
-
-	var input_path:  String = _resolve_path(raw_in)
-	var output_path: String = _resolve_path(raw_out)
-
-	print("AICoverageAuditor: reading  %s" % input_path)
-	print("AICoverageAuditor: writing  %s" % output_path)
-
 	var ab_reg := AbilityRegistry.new()
 	ab_reg.load_from_file("res://Data/abilities.json")
 
-	var cards: Array = _read_set_csv(input_path)
-	if cards.is_empty():
-		push_error("AICoverageAuditor: no cards loaded from %s" % input_path)
-		get_tree().quit(1)
-		return
+	var jobs: Array = []   # [input_path, output_path]
+	if args.size() >= 1 and args[0] == "--all":
+		for set_path in set_csv_paths():
+			jobs.append([set_path, coverage_path_for(set_path)])
+	else:
+		var raw_in:  String = args[0] if args.size() >= 1 else "Sets/system_gateway.csv"
+		var raw_out: String = args[1] if args.size() >= 2 else "coverage_output.csv"
+		jobs.append([_resolve_path(raw_in), _resolve_path(raw_out)])
 
+	for job in jobs:
+		print("AICoverageAuditor: %s -> %s" % [job[0], job[1]])
+		var rows: Array = audit_set(job[0], ab_reg)
+		if rows.size() <= 1:
+			push_error("AICoverageAuditor: no cards loaded from %s" % job[0])
+			get_tree().quit(1)
+			return
+		_write_csv(job[1], rows)
+		for col in [4, 6]:
+			var totals: Dictionary = {}
+			for row in rows.slice(1):
+				totals[row[col]] = (totals.get(row[col], 0) as int) + 1
+			var parts: Array = []
+			var keys: Array = totals.keys()
+			keys.sort()
+			for k in keys:
+				parts.append("%s %d" % [k, totals[k]])
+			print("  %-12s %s" % [rows[0][col] + ":", ", ".join(PackedStringArray(parts))])
+
+	get_tree().quit()
+
+
+# Every set CSV under res://Sets, sorted.
+static func set_csv_paths() -> Array:
+	var out: Array = []
+	var dir := DirAccess.open("res://Sets")
+	if dir == null:
+		return out
+	for f in dir.get_files():
+		if f.ends_with(".csv"):
+			out.append("res://Sets/" + f)
+	out.sort()
+	return out
+
+
+static func coverage_path_for(set_path: String) -> String:
+	return "res://coverage_%s.csv" % set_path.get_file().get_basename()
+
+
+# The coverage rows (header first) for one set CSV.
+func audit_set(input_path: String, ab_reg: AbilityRegistry) -> Array:
 	var rows: Array = []
-	rows.append(["Name", "ID", "Type", "Side", "Coverage", "Notes"])
-
-	for entry in cards:
+	rows.append(["Name", "ID", "Type", "Side", "Rules", "Rules notes", "AI coverage", "AI notes"])
+	var engine_src: String = _engine_source()
+	for entry in _read_set_csv(input_path):
 		var card_id:   String = entry["id"]
 		var card_name: String = entry["name"]
-
 		var card: CardRecord = CardRegistry.get_card(card_id)
 		if card == null:
-			rows.append([card_name, card_id, "?", "?", "Unknown", "Not found in CardRegistry"])
+			rows.append([card_name, card_id, "?", "?", "Unknown", "Not found in CardRegistry",
+				"Unknown", "Not found in CardRegistry"])
 			continue
-
+		var rules: Dictionary = _check_rules(card_id, ab_reg, engine_src)
 		var result: Dictionary = _check_coverage(card, ab_reg)
 		rows.append([
 			card.title,
 			card.id,
 			card.card_type,
 			card.side,
+			rules["status"],
+			rules["notes"],
 			result["status"],
 			result["notes"],
 		])
+	return rows
 
-	_write_csv(output_path, rows)
 
-	# Summary statistics
-	var totals: Dictionary = {}
-	for row in rows.slice(1):
-		var status: String = row[4]
-		totals[status] = (totals.get(status, 0) as int) + 1
-	print("\nAICoverageAuditor: %d cards processed" % cards.size())
-	var sorted_keys: Array = totals.keys()
-	sorted_keys.sort()
-	for k in sorted_keys:
-		print("  %-22s %d" % [k + ":", totals[k]])
+# ── Rules implementation ──────────────────────────────────────────────────────
 
-	get_tree().quit()
+var _engine_src_cache: String = ""
+
+# The rules engine's own scripts (not the AI, UI, tools or tests), where a card can be
+# handled by id instead of through abilities.json.
+func _engine_source() -> String:
+	if _engine_src_cache != "":
+		return _engine_src_cache
+	var parts: PackedStringArray = []
+	for dir_path in ["res://Scripts/Engine", "res://Scripts/Data", "res://Data"]:
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		for f in dir.get_files():
+			if f.ends_with(".gd"):
+				parts.append(FileAccess.get_file_as_string(dir_path.path_join(f)))
+	_engine_src_cache = "\n".join(parts)
+	return _engine_src_cache
+
+
+func _check_rules(card_id: String, ab_reg: AbilityRegistry, engine_src: String) -> Dictionary:
+	if RULES_LIMITS.has(card_id):
+		return {"status": "Partial", "notes": RULES_LIMITS[card_id]}
+	if ab_reg._abilities.has(card_id):
+		if (ab_reg._abilities[card_id] as Dictionary).is_empty():
+			return {"status": "Handled", "notes": "No abilities"}
+		return {"status": "Handled", "notes": "abilities.json"}
+	if engine_src.contains('"%s"' % card_id):
+		return {"status": "Handled", "notes": "Engine code, by card id"}
+	return {"status": "Missing", "notes": "No abilities.json entry and no engine code"}
 
 
 # ── Coverage dispatch ─────────────────────────────────────────────────────────

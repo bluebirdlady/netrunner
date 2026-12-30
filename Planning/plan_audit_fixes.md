@@ -827,8 +827,56 @@ non-existing signal" and did nothing else. No other script has one; `card_trashe
 - Re-mark System Gateway cards affected by 3.2 and 3.3 as partial until fixed, and add a
   "rules implemented" column separate from AI coverage (the CSVs currently mean the latter).
 
+**Result (2026-12-30):** done. The CSVs are written by `Scripts/Tools/AICoverageAuditor.gd`, and
+nothing else reads them. Regenerating showed they were already stale: 13 AI rows in four sets
+predate later AI hints (Chain Reaction, Kompromat, Tailgate and Take a Dive are no longer
+"Ignored", for example).
+- **New columns.** `Name, ID, Type, Side, Rules, Rules notes, AI coverage, AI notes`; the old
+  `Coverage`/`Notes` are now `AI coverage`/`AI notes`, unchanged in meaning.
+- **Rules values.** *Handled*: an abilities.json entry (every type in it has a handler, per
+  RulesTest 42) or engine code naming the card's id, and no recorded limit. *Partial*: an entry
+  in the auditor's `RULES_LIMITS`, each with its note and plan step. *Missing*: card text but
+  no entry and no engine code. "Handled" is not a card-by-card check against the text, which
+  is why step 3.7 exists.
+- **Totals (627 rows, 613 distinct cards):** Handled 611, Partial 11, Missing 5.
+  - Missing, all outside System Gateway: Demolisher, In the Groove (only an AI hint), Loot
+    Box and Whistleblower (Downfall), Devil Charm (Uprising).
+  - Partial: Ansel 1.0, Tāo and Zahya (System Gateway); Remastered Edition, Project Yagi-Uda,
+    Trickster Taka (Downfall); Cohort Guidance Program; Drafter, Keiko, Transport Monopoly
+    (Uprising); Curupira. These are the limits recorded in steps 3.2 and 3.3, plus Ansel 1.0.
+- **`--all`** rewrites every `coverage_<set>.csv` in one run; `audit_set()` returns the rows.
+- **RulesTest 67** recomputes every set and fails on any row that differs from the committed
+  CSV, and on a `RULES_LIMITS` id that matches no card. With the old System Gateway file it
+  reports the old header, and with one hand-edited row it names that card.
+- **New finding, step 3.7:** Ansel 1.0's subroutines don't match its card text. The data
+  trashes only a resource, installs only ice from HQ, and ends the run; the card trashes any
+  installed Runner card, installs any card from HQ or Archives, and stops the Runner stealing
+  or trashing Corp cards for the rest of the run. Ansel 1.0 is in the HB tuner deck (2 copies
+  in Midnight Glacier) and four other campaign decks, so it affects self-play. Since data written for one card ended up on another, other cards may differ from
+  their text too.
+- Suite: 479 passed, 0 failed, 4 known failures. No engine code changed, so no self-play
+  batch; step 3.5's batch stands.
+
+### 3.7 Ability data matches card text (found in 3.6)
+
+- Fix Ansel 1.0's three subroutines to match its text (see 3.6), then remove its
+  `RULES_LIMITS` entry and rerun the auditor.
+- Compare every System Gateway card's abilities.json entry with its card text, the cards in
+  the tuner decks first, and fix or add to `RULES_LIMITS` whatever differs. The other sets
+  can follow the same way later.
+- Implement or record the five Missing cards (Demolisher, In the Groove, Loot Box,
+  Whistleblower, Devil Charm) when their sets come into use.
+- **Test:** a RulesTest scenario for each corrected card.
+
 **Phase 3 gate:** checkpoint batch has no script errors, the handler check reports zero unknown
 types for System Gateway cards, and the three identities' abilities show up in game logs.
+
+**Gate check (2026-12-30, after 3.6):** two of three conditions met.
+- Step 3.5's 50-game batch (the latest with engine changes) had no script errors.
+- The handler check reports zero unhandled types for every set, not only System Gateway.
+- In those games Loup's ability fires ("Party Animal gains 1 credits… draws 1 card(s)") and so
+  does Zahya's ("gains 1 cr (1 card(s) accessed)"). Tāo's swap never appears, because the Runner
+  AI declines every ice swap (step 5.4). RulesTest 38 covers Tāo's swap with a scripted choice.
 
 ---
 
@@ -1055,7 +1103,8 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.5 | G9 undeclared signals | done |
 | 3.5b | Runner AI `choose_modes` type | done |
 | 3.5c | `choose_card_from_hand` arity | done |
-| 3.6 | Coverage CSVs | |
+| 3.6 | Coverage CSVs | done |
+| 3.7 | Ability data matches card text | |
 | 4.1 | Evaluation probe | |
 | 4.2 | A1 scoring value | |
 | 4.3 | A2 Runner model | |

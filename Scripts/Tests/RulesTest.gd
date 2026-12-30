@@ -79,6 +79,7 @@ extends Control
 #      (a human Corp); an effect keeps its event data after announcing a nested event
 #  66. Every signal a script emits on itself is declared; TurnManager forwards the
 #      interpreter's state-change signals
+#  67. The coverage CSVs match the coverage auditor's output (rules and AI columns)
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -174,6 +175,7 @@ func _on_run_pressed() -> void:
 	await _test_voicepad_keiko_debbie()
 	await _test_corp_discard_is_awaited()
 	_test_emitted_signals_are_declared()
+	_test_coverage_csvs_current()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -1881,6 +1883,59 @@ func _test_emitted_signals_are_declared() -> void:
 	tm.interpreter.emit_signal("tags_changed", 2)
 	_expect_eq("TurnManager forwards interpreter signals", heard, ["credits:corp:9", "tags:2"])
 	_log("")
+
+
+func _test_coverage_csvs_current() -> void:
+	_log("[b]Test 67[/b] — the coverage CSVs match what the coverage auditor writes")
+	if not FileAccess.file_exists("res://Scripts/Engine/AbilityInterpreter.gd"):
+		_log("  (skipped: script sources not readable)")
+		return
+	var auditor_script: Script = load("res://Scripts/Tools/AICoverageAuditor.gd")
+	var auditor: Node = auditor_script.new()
+	var stale: Array = []
+	var seen_ids: Dictionary = {}
+	var set_paths: Array = auditor_script.set_csv_paths()
+	for set_path in set_paths:
+		var expected: Array = auditor.audit_set(set_path, _ability_registry)
+		var committed: Array = _read_csv_rows(auditor_script.coverage_path_for(set_path))
+		var name: String = set_path.get_file().get_basename()
+		for row in expected.slice(1):
+			seen_ids[row[1]] = true
+		if committed.is_empty() or committed[0] != PackedStringArray(expected[0]):
+			stale.append("%s: missing or old header" % name)
+			continue
+		var by_id: Dictionary = {}
+		for row in committed.slice(1):
+			by_id[row[1]] = row
+		for row in expected.slice(1):
+			if not by_id.has(row[1]):
+				stale.append("%s: no row for %s" % [name, row[1]])
+			elif by_id[row[1]] != PackedStringArray(row):
+				stale.append("%s: %s differs" % [name, row[1]])
+		if committed.size() != expected.size():
+			stale.append("%s: %d rows, expected %d" % [name, committed.size() - 1, expected.size() - 1])
+	auditor.free()
+	_expect_eq("coverage CSVs out of date (rerun the auditor with --all)", stale, [])
+	var unknown_limits: Array = []
+	for id in auditor_script.RULES_LIMITS:
+		if not seen_ids.has(id):
+			unknown_limits.append(id)
+	_expect_eq("RULES_LIMITS entries that match no card", unknown_limits, [])
+	_log("  %d sets, %d cards checked" % [set_paths.size(), seen_ids.size()])
+	_log("")
+
+
+func _read_csv_rows(path: String) -> Array:
+	var rows: Array = []
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return rows
+	while not f.eof_reached():
+		var row: PackedStringArray = f.get_csv_line()
+		if row.size() == 1 and row[0] == "":
+			continue
+		rows.append(row)
+	return rows
 
 
 func _collect_gd_files(dir_path: String, out: Array) -> void:
