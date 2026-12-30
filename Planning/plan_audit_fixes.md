@@ -733,10 +733,29 @@ which may not fire for Runner hardware.
   length to 3.3c. None of the 3.3d cards are in the tuner decks, so self-play doesn't exercise
   them; the tests do.
 
-### 3.4 Missing await on the Corp discard (G4)
+### 3.4 Missing await on the Corp discard (G4) — done
 
 - Add `await` at `TurnManager.gd:267`, so with a human Corp the Runner's turn can't start before
   the discard finishes.
+
+**Result (2026-12-30):** done.
+
+- `_corp_discard_to_hand_limit()` is now awaited. Before, when the Corp's discard choice waited
+  (a human Corp), the turn carried on: "discard step ends" was announced and the Runner's turn
+  could start while the Corp still held too many cards.
+- A scan of the engine, AI and UI scripts for coroutines called without `await` found one more
+  in game logic: Divested Trust forfeited itself without waiting. The other hits are UI and
+  start-up code that deliberately doesn't wait (animations, toasts, launching the game loop).
+- **Related fix:** `notify_event` set the shared event data for each listener and never restored
+  it, so an effect that announced an event partway through lost its own event data. Divested
+  Trust read the stolen agenda's id after its forfeit's event. `notify_event` now restores the
+  caller's event data when it finishes; nothing read the leftover data.
+- **Test:** RulesTest 65. A stub Corp whose discard choice waits a frame; the discard must come
+  before the end of the discard step, and event data must survive a nested event. On the old
+  code three of its four checks fail. Suite: 475 passed, 0 failed, 4 known failures.
+- **Self-play (50 games on baseline seeds):** no script errors, and every game is identical in winner and
+  length to 3.3d. The AI's discard choice doesn't wait, so self-play never hit the missing await,
+  and restoring event data changed no game.
 
 ### 3.5 Undeclared signals (G9)
 
@@ -1014,7 +1033,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.3b | Ice and breaker abilities | done |
 | 3.3c | Corp cards | done |
 | 3.3d | Remaining Runner cards | done |
-| 3.4 | G4 discard await | |
+| 3.4 | G4 discard await | done |
 | 3.5 | G9 undeclared signals | |
 | 3.5b | Runner AI `choose_modes` type | done |
 | 3.5c | `choose_card_from_hand` arity | done |

@@ -75,6 +75,8 @@ extends Control
 #  63. Click-action conditions are enforced (Remastered Edition, The Wizard's Chest); the
 #      Wizard's Chest finds 2 cards of a type and installs 1 free
 #  64. Prepaid VoicePAD pays for events; Keiko on a companion install; Debbie's credits
+#  65. The Corp's discard finishes before the discard step ends, even when the choice waits
+#      (a human Corp); an effect keeps its event data after announcing a nested event
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -168,6 +170,7 @@ func _on_run_pressed() -> void:
 	await _test_self_is_installed_cards()
 	await _test_click_action_conditions_and_wizards_chest()
 	await _test_voicepad_keiko_debbie()
+	await _test_corp_discard_is_awaited()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -1782,6 +1785,50 @@ func _test_voicepad_keiko_debbie() -> void:
 	run_ev.subtypes = ["run"]
 	await c2.notify_event("runner_plays_event", {"card_record": run_ev}, t2.interpreter)
 	_expect_eq("Debbie: 1 credit placed for a run event", debbie.get_counter("credits"), 1)
+	_log("")
+
+
+class _StubCorpSlowDiscard:
+	func get_pre_click_rez_actions(_ctx: GameContext) -> Array:
+		return []
+	func choose_action(_ctx: GameContext) -> GameAction:
+		return null
+	func choose_discard_to_hand_limit(hand: Array, excess: int, _ctx: GameContext) -> Array:
+		# Like a human Corp: the choice arrives a frame later.
+		await Engine.get_main_loop().process_frame
+		return hand.slice(0, excess)
+
+
+func _test_corp_discard_is_awaited() -> void:
+	_log("[b]Test 65[/b] — the Corp's discard finishes before the discard step ends")
+	var ctx := _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_decision_maker = _StubCorpSlowDiscard.new()
+	ctx.corp_deck.append(_plain_card("deck_card", "asset"))
+	ctx.runner_deck.append(_plain_card("runner_card", "event"))
+	for i in 7:
+		var r := _plain_card("hq_%d" % i, "asset")
+		ctx.corp_hand.append({"card_id": r.id, "card_record": r})
+	# Stand-in for a "when the discard step ends" card: it makes the Runner draw, which logs.
+	ctx.register_listener("corp_discard_phase_ends", "test_discard_end_card",
+		{"effects": [{"type": "draw_cards", "params": {"subject": "runner", "amount": 1}}]})
+	await tm._corp_turn()
+	var discard_at: int = _log_index(ctx, "to hand limit")
+	var end_at: int = _log_index(ctx, "draws 1 card(s)")
+	_expect_eq("both logged", discard_at >= 0 and end_at >= 0, true)
+	_expect_eq("discard happens before the discard step ends", discard_at < end_at, true)
+	_expect_eq("hand at the limit", ctx.corp_hand.size(), ctx.corp_max_hand_size())
+
+	# Event data survives a nested event: an effect announces an event partway through,
+	# then reads its own event data.
+	var c2 := _make_ctx()
+	var t2 := TurnManager.new(c2, _ability_registry)
+	c2.register_listener("test_inner_event", "test_inner_card",
+		{"effects": [{"type": "gain_credits", "params": {"subject": "corp", "amount": 1}}]})
+	c2.current_event_data = {"agenda_id": "outer_agenda"}
+	await c2.notify_event("test_inner_event", {"card_id": "inner"}, t2.interpreter)
+	_expect_eq("outer event data restored after a nested event",
+		c2.current_event_data.get("agenda_id", ""), "outer_agenda")
 	_log("")
 
 

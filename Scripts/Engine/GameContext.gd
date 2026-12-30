@@ -956,12 +956,17 @@ func notify_event(event_type: String, event_data: Dictionary, interpreter: Abili
 		else:
 			runner_triggers.append(trigger)
 			
+	# Each listener runs with current_event_data set to this event. Restore the caller's
+	# data afterwards, so an effect that announces an event partway through (a forfeit, a
+	# trash) still sees its own event data when it continues.
+	var ne_saved: Dictionary = current_event_data
 	if active_player == "corp":
 		await _execute_player_trigger_queue(corp_triggers, "corp", event_data, interpreter)
 		await _execute_player_trigger_queue(runner_triggers, "runner", event_data, interpreter)
 	else:
 		await _execute_player_trigger_queue(runner_triggers, "runner", event_data, interpreter)
 		await _execute_player_trigger_queue(corp_triggers, "corp", event_data, interpreter)
+	current_event_data = ne_saved
 
 
 func _execute_player_trigger_queue(triggers: Array[Dictionary], player: String, event_data: Dictionary, interpreter: Object) -> void:

@@ -280,7 +280,7 @@ func _corp_turn() -> void:
 	if ctx.corp_skip_discard_step_this_turn:
 		ctx.send_log("%s skips the discard phase this turn (Midnight-3 Arcology)." % ctx.corp_name())
 	else:
-		_corp_discard_to_hand_limit()
+		await _corp_discard_to_hand_limit()
 	if not ctx.game_over:
 		await ctx.notify_event("corp_discard_phase_ends", {}, interpreter)
 

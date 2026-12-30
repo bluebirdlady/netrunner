@@ -1603,12 +1603,12 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if not dt_do:
 				return
 			var dt_amount: int = int(params.get("amount", 5))
-			_forfeit_agenda(dt_self, ctx)
+			var dt_stolen_id: String = ctx.current_event_data.get("agenda_id", ctx.current_event_data.get("card_id", ""))
+			await _forfeit_agenda(dt_self, ctx)
 			ctx.corp_credits += dt_amount
 			if not ctx.simulation_mode:
 				emit_signal("credits_changed", "corp", ctx.corp_credits)
 			ctx.send_log("Divested Trust: %s forfeits it to gain %d[credit]." % [ctx.corp_name(), dt_amount])
-			var dt_stolen_id: String = ctx.current_event_data.get("agenda_id", ctx.current_event_data.get("card_id", ""))
 			for dt_i in range(ctx.runner_score_area.size()):
 				var dt_rec: CardRecord = ctx.runner_score_area[dt_i] as CardRecord
 				if dt_rec != null and dt_rec.id == dt_stolen_id:
