@@ -1065,6 +1065,19 @@ func _evaluate_condition(condition: Dictionary, ctx: GameContext) -> bool:
 			ctx.once_per_turn_triggered[ftt_key] = true
 			return true
 
+		"self_is_installed":
+			# The card that owns this ability is installed. Listeners are only registered
+			# while a card is installed, so this mainly guards stale event data.
+			return _get_self_card(ctx) != null
+
+		"installed_card_has_subtype":
+			# Keiko: the card in the current install event has this subtype.
+			# condition: { subtype: String }
+			var ichs_card: InstalledCard = ctx.current_event_data.get("card", null) as InstalledCard
+			if ichs_card == null or ichs_card.card_record == null:
+				return false
+			return ichs_card.card_record.has_subtype(str(condition.get("subtype", params.get("subtype", ""))))
+
 		"active_player_is":
 			# True during the given player's turn. condition: { player: "corp" | "runner" }
 			return ctx.active_player == str(condition.get("player", params.get("player", "corp")))
@@ -3301,6 +3314,80 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			ctx.corp_discard.append(lrt_top)
 			ctx.send_log("%s trashes %s from the top of R&D." % [ctx.corp_name(), lrt_top.title])
 			await ctx.notify_event("corp_trashes_from_rd", {"card_id": lrt_top.id}, self)
+
+		"choice_take_tag_or_trash_self":
+			# Trickster Taka: the Runner must take 1 tag or trash this card.
+			var cttt_self: InstalledCard = _get_self_card(ctx)
+			if cttt_self == null:
+				return
+			var cttt_trash := false
+			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_modes"):
+				var cttt_pick: Array = await ctx.runner_decision_maker.choose_modes(
+					["Take 1 tag", "Trash %s" % cttt_self.display_name()], 1, ctx)
+				cttt_trash = not cttt_pick.is_empty() and int(cttt_pick[0]) == 1
+			if cttt_trash:
+				ctx.send_log("%s trashes %s." % [ctx.runner_name(), cttt_self.display_name()])
+				_trash_installed_card(cttt_self, ctx)
+			else:
+				await _execute_effect({"type": "give_tags", "params": {"amount": 1}}, ctx, null)
+
+		"search_top_of_stack_install_by_type":
+			# The Wizard's Chest ([trash] is the cost): choose hardware, program or resource;
+			# set aside cards from the top of the stack until 2 of that type are set aside;
+			# the Runner may install 1 of them ignoring all costs; shuffle the rest back.
+			# params: { find_count: int (default 2) }
+			var stis_self: InstalledCard = _get_self_card(ctx)
+			if stis_self != null:
+				ctx.send_log("%s trashes %s." % [ctx.runner_name(), stis_self.display_name()])
+				_trash_installed_card(stis_self, ctx)
+			var stis_types: Array = ["hardware", "program", "resource"]
+			var stis_type: String = "program"
+			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_modes"):
+				var stis_pick: Array = await ctx.runner_decision_maker.choose_modes(
+					["Hardware", "Program", "Resource"], 1, ctx)
+				if not stis_pick.is_empty():
+					stis_type = stis_types[clampi(int(stis_pick[0]), 0, 2)]
+			var stis_need: int = int(params.get("find_count", 2))
+			var stis_aside: Array = []
+			var stis_found: Array = []
+			while stis_found.size() < stis_need and not ctx.runner_deck.is_empty():
+				var stis_c: CardRecord = ctx.runner_deck.pop_front() as CardRecord
+				stis_aside.append(stis_c)
+				if stis_c.card_type == stis_type:
+					stis_found.append(stis_c)
+			ctx.send_log("%s sets aside %d card(s) looking for %s: %s." % [ctx.runner_name(),
+				stis_aside.size(), stis_type, ", ".join(PackedStringArray(stis_aside.map(func(c): return (c as CardRecord).title)))])
+			var stis_install: CardRecord = null
+			var stis_entries: Array = []
+			for stis_f in stis_found:
+				var stis_fr: CardRecord = stis_f as CardRecord
+				if stis_fr.card_type != "program" or stis_fr.memory_cost <= ctx.runner_mu_available():
+					stis_entries.append({"card_id": stis_fr.id, "card_record": stis_fr})
+			if not stis_entries.is_empty() and ctx.runner_decision_maker != null \
+					and ctx.runner_decision_maker.has_method("choose_card_from_hand"):
+				var stis_ch = await ctx.runner_decision_maker.choose_card_from_hand(
+					stis_entries, ctx, {"reason": "wizards_chest_install"})
+				if stis_ch != null:
+					stis_install = (stis_ch as Dictionary).get("card_record", null) as CardRecord
+			if stis_install != null:
+				stis_aside.erase(stis_install)
+				var stis_ic := InstalledCard.make_runtime_instance(stis_install, "runner_rig", "root", true)
+				ctx.runner_rig.append(stis_ic)
+				if ctx.has_meta("register_installed_card"):
+					(ctx.get_meta("register_installed_card") as Callable).call(stis_ic)
+				ctx.send_log("%s installs %s, ignoring all costs." % [ctx.runner_name(), stis_install.title])
+				if ctx.has_meta("ability_registry"):
+					var stis_on_rez = (ctx.get_meta("ability_registry") as AbilityRegistry).get_on_rez(stis_install.id)
+					if stis_on_rez != null:
+						var stis_saved: Dictionary = ctx.current_event_data
+						ctx.current_event_data = {"card": stis_ic, "card_instance_id": stis_ic.runtime_instance_id}
+						await execute_trigger(stis_on_rez as Dictionary, ctx)
+						ctx.current_event_data = stis_saved
+				await ctx.notify_event("runner_installs_card", {"credits_paid": 0, "card": stis_ic,
+					"card_instance_id": stis_ic.runtime_instance_id}, self)
+			for stis_r in stis_aside:
+				ctx.runner_deck.append(stis_r)
+			ctx.shuffle(ctx.runner_deck)
 
 		"run_server_access_other_root":
 			# Pinhole Threading: Run any server. If successful, instead of breaching the

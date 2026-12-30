@@ -691,13 +691,47 @@ which should probably be the existing `corp_turn_start`.
   End the Run subroutines over time (logs show 4, 3 and 1; before, always 4). HB now decks in
   all 10 games against Lat (step 4.3).
 
-#### 3.3d Remaining Runner cards
+#### 3.3d Remaining Runner cards — done
 
 Keiko's companion credit, Marrow's install damage and sabotage (`self_is_installed`),
 Avgustina Ivanovskaya, Daeg, Svyatogor Excavator, Trickster Taka, Curupira, Debbie
 "Downtown" Moreira, Living Mural, The Wizard's Chest and Prepaid VoicePAD. Check each
 trigger key against what the engine fires: Marrow's install damage sits under `on_rez`,
 which may not fire for Runner hardware.
+
+**Result (2026-12-30):** done. The last 9 gaps are closed; the checker now finds none, and
+`KNOWN_UNHANDLED` in RulesTest is empty. Test 42 used to skip itself when there were no gaps
+(it took an empty result to mean "sources unreadable"); it now checks readability directly.
+
+- **`self_is_installed`** (Marrow, Avgustina Ivanovskaya, Daeg, Svyatogor Excavator): new
+  condition. None of these four ever fired before. `on_rez` does fire for Runner installs, so
+  Marrow's install damage already worked; its sabotage on a Corp score didn't.
+- **Trickster Taka:** credits on turn start and on a steal (`on_steal_agenda` became
+  `runner_steals_agenda`); at 3 or more, take a tag or trash it (new
+  `choice_take_tag_or_trash_self`). Its credits now sit on `recurring_credits`, so the existing
+  Mantle-style modifier can spend them. That modifier allows program and hardware costs at any
+  time, which is broader than Taka's "programs during runs".
+- **Curupira, Living Mural, Debbie:** `add_counters_to_self` became the existing
+  `add_self_counters`. Curupira gains a counter when any ice is fully broken during the
+  encounter, not only by Curupira.
+- **Keiko:** gains 1 credit the first time each turn a companion is installed (new
+  `installed_card_has_subtype`). The "spend credits from a companion" half isn't implemented: the
+  engine has no event for spending hosted credits.
+- **The Wizard's Chest:** a no-click paid ability (`click_action` with `no_click_cost`), using
+  new effect `search_top_of_stack_install_by_type`.
+- **Prepaid VoicePAD:** its recurring credit pays for events (new
+  `runner_event_recurring_available()` / `runner_spend_event_recurring()`).
+- **Click-action conditions weren't enforced (new finding).** `_validate_action` never read a
+  `click_action`'s `condition`, so Project Yagi-Uda, Remastered Edition, Flip Switch, Synapse
+  Global, Dr. Nuka Vrolyck and Transport Monopoly could be used when they shouldn't. In
+  particular, Remastered Edition (3.3c) placed a counter even with no agenda counter left. The
+  validator now evaluates the condition with the card as the self card. Yagi-Uda and Transport
+  Monopoly require a run in progress, so they can't be used from the action phase at all now;
+  whether the paid-ability window during runs offers click actions is for step 6.3.
+- **Tests:** RulesTest 61–64. Suite: 471 passed, 0 failed, 4 known failures.
+- **Self-play (50 games on baseline seeds):** no script errors, and every game is identical in winner and
+  length to 3.3c. None of the 3.3d cards are in the tuner decks, so self-play doesn't exercise
+  them; the tests do.
 
 ### 3.4 Missing await on the Corp discard (G4)
 
@@ -903,6 +937,9 @@ assets and traps, and its win rate is reported (a drop is expected now that it c
 - In `CorpRunAI.gd`: bluff and ambush play (leave cheap ICE unrezzed to tax the Runner, rez traps
   on access), Inside Job handling, and rez logic for assets and upgrades beyond "rez if
   affordable".
+- Found in 3.3d: Project Yagi-Uda and Transport Monopoly have click actions that require a run in
+  progress. Now that click-action conditions are enforced, they can only work if the run's
+  paid-ability window offers them. Check that it does, or model them as paid abilities.
 
 **Phase 6 gate:** scripted scenarios for each new line pass; checkpoint batch recorded.
 
@@ -976,7 +1013,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.3a | Checker + tuner-deck cards | done |
 | 3.3b | Ice and breaker abilities | done |
 | 3.3c | Corp cards | done |
-| 3.3d | Remaining Runner cards | |
+| 3.3d | Remaining Runner cards | done |
 | 3.4 | G4 discard await | |
 | 3.5 | G9 undeclared signals | |
 | 3.5b | Runner AI `choose_modes` type | done |

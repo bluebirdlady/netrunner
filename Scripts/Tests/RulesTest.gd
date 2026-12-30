@@ -70,6 +70,11 @@ extends Control
 #  59. Cohort Guidance Program and The Holo Man place advancement counters
 #  60. Misc 3.3c: Environmental Testing counts hardware, Distributed Tracing costs a click, and
 #      choice effects keep their settings under params
+#  61. Trickster Taka: hosted credits on turn start and steal; take a tag or trash at 3
+#  62. Marrow, Avgustina and Svyatogor fire while installed (self_is_installed)
+#  63. Click-action conditions are enforced (Remastered Edition, The Wizard's Chest); the
+#      Wizard's Chest finds 2 cards of a type and installs 1 free
+#  64. Prepaid VoicePAD pays for events; Keiko on a companion install; Debbie's credits
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -159,6 +164,10 @@ func _on_run_pressed() -> void:
 	await _test_nuvem_sa()
 	await _test_cohort_and_holo_man()
 	await _test_misc_3_3c()
+	await _test_trickster_taka()
+	await _test_self_is_installed_cards()
+	await _test_click_action_conditions_and_wizards_chest()
+	await _test_voicepad_keiko_debbie()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -946,25 +955,17 @@ func _test_mic_has_etr() -> void:
 
 # Effect/condition/modifier types and ability keys with no handler yet (plan step 3.3).
 # Test 42 fails on a gap missing from this list and on an entry that is now handled.
-const KNOWN_UNHANDLED := [
-	"condition:self_has_counter_gte",
-	"condition:self_is_installed",
-	"effect:add_counters_to_self",
-	"effect:choice_take_tag_or_trash_self",
-	"effect:search_top_of_stack_install_by_type",
-	"key:on_companion_install_or_spend",
-	"key:on_steal_agenda",
-	"key:trash_ability",
-	"modifier:runner_event_recurring_credits",
-]
+# Every gap found by the checker was closed in plan step 3.3 (a-d). Add an entry here only
+# for a gap that is deliberately left for later, with the step that will close it.
+const KNOWN_UNHANDLED := []
 
 
 func _test_no_unhandled_types() -> void:
 	_log("[b]Test 42[/b] — every type and ability key has a handler (apart from known gaps)")
-	var gaps: Dictionary = _ability_registry.unhandled_types()
-	if gaps.is_empty():
+	if not FileAccess.file_exists("res://Scripts/Engine/AbilityInterpreter.gd"):
 		_log("  (skipped: script sources not readable)")
 		return
+	var gaps: Dictionary = _ability_registry.unhandled_types()
 	var new_gaps: Array = []
 	for what in gaps.keys():
 		if not KNOWN_UNHANDLED.has(what):
@@ -1636,6 +1637,152 @@ func _find_param(node: Variant, key: String, found: Array) -> void:
 	elif node is Array:
 		for v in node:
 			_find_param(v, key, found)
+
+
+func _runner_card(ctx: GameContext, tm: TurnManager, id: String, card_type: String) -> InstalledCard:
+	var rec := _plain_card(id, card_type)
+	rec.side = "runner"
+	var c := InstalledCard.make_runtime_instance(rec, "", "rig", true)
+	ctx.runner_rig.append(c)
+	tm._register_card_listeners(c)
+	return c
+
+
+class _StubRunnerPicks extends RefCounted:
+	var mode := 0
+	func choose_modes(_modes: Array, _n: int, _ctx: GameContext) -> Array:
+		return [mode]
+	func choose_card_from_hand(cards: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
+		return cards[0] if not cards.is_empty() else null
+	func choose_optional_ability(_p: String, _ctx: GameContext) -> bool:
+		return true
+	func choose_trash_from_rig(cards: Array, _ctx: GameContext) -> Variant:
+		return cards[0] if not cards.is_empty() else null
+
+
+func _test_trickster_taka() -> void:
+	_log("[b]Test 61[/b] — Trickster Taka")
+	for mode in [0, 1]:
+		var ctx := _make_ctx()
+		var stub := _StubRunnerPicks.new()
+		stub.mode = mode
+		ctx.runner_decision_maker = stub
+		var tm := TurnManager.new(ctx, _ability_registry)
+		var taka := _runner_card(ctx, tm, "trickster_taka", "resource")
+		await ctx.notify_event("runner_turn_start", {}, tm.interpreter)
+		await ctx.notify_event("runner_steals_agenda", {}, tm.interpreter)
+		_expect_eq("credits from turn start and a steal", taka.get_counter("recurring_credits"), 2)
+		await ctx.notify_event("runner_turn_end", {}, tm.interpreter)
+		_expect_eq("2 credits at turn end: nothing happens", [ctx.runner_tags, ctx.runner_rig.has(taka)], [0, true])
+		await ctx.notify_event("runner_turn_start", {}, tm.interpreter)
+		await ctx.notify_event("runner_turn_end", {}, tm.interpreter)
+		var label := "take a tag" if mode == 0 else "trash Taka"
+		_expect_eq("3 credits, %s" % label, [ctx.runner_tags, ctx.runner_rig.has(taka)],
+			[1, true] if mode == 0 else [0, false])
+	_log("")
+
+
+func _test_self_is_installed_cards() -> void:
+	_log("[b]Test 62[/b] — Marrow, Avgustina Ivanovskaya and Svyatogor Excavator fire")
+	var ctx := _make_ctx()
+	ctx.runner_decision_maker = _StubRunnerPicks.new()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	for i in 4:
+		ctx.corp_deck.append(_plain_card("rd_%d" % i, "asset"))
+	_runner_card(ctx, tm, "marrow", "hardware")
+	await ctx.notify_event("corp_scores_agenda", {}, tm.interpreter)
+	_expect_eq("Marrow: sabotage 1 when the Corp scores", ctx.corp_discard.size(), 1)
+	_runner_card(ctx, tm, "avgustina_ivanovskaya", "resource")
+	await ctx.notify_event("runner_installs_virus", {}, tm.interpreter)
+	await ctx.notify_event("runner_installs_virus", {}, tm.interpreter)
+	_expect_eq("Avgustina: sabotage only for the first virus this turn", ctx.corp_discard.size(), 2)
+	ctx.runner_credits = 0
+	var victim := _runner_card(ctx, tm, "spare_resource", "resource")
+	var svy := _runner_card(ctx, tm, "svyatogor_excavator", "program")
+	await ctx.notify_event("runner_turn_start", {}, tm.interpreter)
+	_expect_eq("Svyatogor: trashes another card for 3 credits",
+		[ctx.runner_credits, ctx.runner_rig.has(svy), ctx.runner_rig.size() < 4], [3, true, true])
+	_log("")
+
+
+func _test_click_action_conditions_and_wizards_chest() -> void:
+	_log("[b]Test 63[/b] — click-action conditions; The Wizard's Chest")
+	var ctx := _make_ctx()
+	ctx.active_player = "corp"
+	ctx.corp_clicks = 3
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var rem := InstalledCard.make_runtime_instance(_agenda("remastered_edition", 2), "", "score", true)
+	ctx.corp_score_area.append(rem.card_record)
+	ctx.corp_score_area_cards.append(rem)
+	var no_counter: Dictionary = tm._validate_action("corp",
+		GameAction.use_installed_card(rem.runtime_instance_id, "remastered_edition"))
+	_expect_eq("Remastered Edition with no agenda counter: refused", no_counter.get("ok", true), false)
+	rem.add_counter("agenda", 1)
+	var with_counter: Dictionary = tm._validate_action("corp",
+		GameAction.use_installed_card(rem.runtime_instance_id, "remastered_edition"))
+	_expect_eq("with an agenda counter: allowed", with_counter.get("ok", false), true)
+
+	var c2 := _make_ctx()
+	c2.active_player = "runner"
+	c2.runner_clicks = 2
+	var stub := _StubRunnerPicks.new()
+	stub.mode = 1   # program
+	c2.runner_decision_maker = stub
+	var t2 := TurnManager.new(c2, _ability_registry)
+	var chest := _runner_card(c2, t2, "the_wizards_chest", "hardware")
+	for spec in [["res_a", "resource"], ["prog_a", "program"], ["hw_a", "hardware"], ["prog_b", "program"], ["ev_a", "event"]]:
+		var r := _plain_card(spec[0], spec[1])
+		r.side = "runner"
+		c2.runner_deck.append(r)
+	var act := GameAction.use_installed_card(chest.runtime_instance_id, "the_wizards_chest")
+	_expect_eq("Wizard's Chest without runs on all three centrals: refused",
+		t2._validate_action("runner", act).get("ok", true), false)
+	c2.runner_hq_successful_run_this_turn = true
+	c2.runner_successful_run_on_rd_this_turn = true
+	c2.runner_successful_run_on_archives_this_turn = true
+	await t2._execute_action("runner", act)
+	var rig_ids: Array = c2.runner_rig.map(func(c): return (c as InstalledCard).card_id)
+	_expect_eq("chest trashed, first program installed", [rig_ids.has("the_wizards_chest"), rig_ids.has("prog_a")], [false, true])
+	_expect_eq("other set-aside cards back in the stack", c2.runner_deck.size(), 4)
+	_expect_eq("no click spent", c2.runner_clicks, 2)
+	_log("")
+
+
+func _test_voicepad_keiko_debbie() -> void:
+	_log("[b]Test 64[/b] — Prepaid VoicePAD, Keiko, Debbie \"Downtown\" Moreira")
+	var ctx := _make_ctx()
+	ctx.active_player = "runner"
+	ctx.runner_clicks = 2
+	ctx.runner_credits = 0
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var pad := _runner_card(ctx, tm, "prepaid_voicepad", "hardware")
+	pad.add_counter("recurring_credits", 1)
+	tm._register_card_listeners(pad)
+	var ev := _plain_card("cheap_event", "event")
+	ev.side = "runner"
+	ev.cost = 1
+	ctx.runner_hand.append({"card_id": ev.id, "card_record": ev})
+	var res: Dictionary = await tm._execute_action("runner", GameAction.play_operation(ev))
+	_expect_eq("1-credit event played with 0 credits", res.get("ok", true), true)
+	_expect_eq("VoicePAD credit spent, own credits untouched", [pad.get_counter("recurring_credits"), ctx.runner_credits], [0, 0])
+
+	var c2 := _make_ctx()
+	var t2 := TurnManager.new(c2, _ability_registry)
+	c2.runner_credits = 0
+	_runner_card(c2, t2, "keiko", "resource")
+	for i in 2:
+		var comp := _plain_card("companion_%d" % i, "resource")
+		comp.subtypes = ["companion"]
+		var ic := InstalledCard.make_runtime_instance(comp, "", "rig", true)
+		await c2.notify_event("runner_installs_card", {"card": ic, "card_instance_id": ic.runtime_instance_id}, t2.interpreter)
+	_expect_eq("Keiko: 1 credit for the first companion install only", c2.runner_credits, 1)
+
+	var debbie := _runner_card(c2, t2, "debbie_downtown_moreira", "resource")
+	var run_ev := _plain_card("run_event", "event")
+	run_ev.subtypes = ["run"]
+	await c2.notify_event("runner_plays_event", {"card_record": run_ev}, t2.interpreter)
+	_expect_eq("Debbie: 1 credit placed for a run event", debbie.get_counter("credits"), 1)
+	_log("")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

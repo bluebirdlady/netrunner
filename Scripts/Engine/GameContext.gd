@@ -1510,6 +1510,33 @@ func runner_spend_credits(amount: int, reason: String = "") -> bool:
 
 # ── Recurring credit helpers ──────────────────────────────────────────────────
 
+# Prepaid VoicePAD: recurring credits usable only to play events.
+func runner_event_recurring_available() -> int:
+	var total := 0
+	for mod in _state_modifiers.get("runner_event_recurring_credits", []):
+		var card := get_installed_card_by_instance_id((mod as Dictionary).get("card_instance_id", "") as String)
+		if card != null:
+			total += card.get_counter("recurring_credits")
+	return total
+
+
+# Spends up to `amount` event-only recurring credits; returns how many were spent.
+func runner_spend_event_recurring(amount: int) -> int:
+	var spent := 0
+	for mod in _state_modifiers.get("runner_event_recurring_credits", []):
+		if spent >= amount:
+			break
+		var card := get_installed_card_by_instance_id((mod as Dictionary).get("card_instance_id", "") as String)
+		if card == null:
+			continue
+		var take: int = min(card.get_counter("recurring_credits"), amount - spent)
+		if take > 0:
+			card.remove_counter("recurring_credits", take)
+			send_log("%s: spends %d recurring credit(s) on an event." % [card.display_name(), take])
+			spent += take
+	return spent
+
+
 # Total credits available for trash costs: own pool + Overclock + Concerto + bad pub + Azimat recurring.
 func runner_trash_credits_available() -> int:
 	var total: int = runner_credits \

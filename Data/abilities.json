@@ -6758,21 +6758,12 @@
 		}
 	},
 	"trickster_taka": {
-		"_note": "RWR Runner resource (Criminal, Companion). Turn start + steal agenda: place 1 hosted credit. Spend hosted credits on programs during runs. Turn end: if 3+ hosted credits, must take 1 tag or trash self.",
+		"_note": "RWR Runner resource (Criminal, Companion). Turn start + steal agenda: place 1 hosted credit. Spend hosted credits on programs during runs. Turn end: if 3+ hosted credits, must take 1 tag or trash self. Hosted credits use the recurring_credits counter so the Mantle-style modifier can spend them; that modifier allows program and hardware costs at any time, not only programs during runs.",
 		"runner_turn_start": {
 			"effects": [
 				{
 					"type": "add_self_counters",
-					"counter": "credits",
-					"amount": 1
-				}
-			]
-		},
-		"on_steal_agenda": {
-			"effects": [
-				{
-					"type": "add_self_counters",
-					"counter": "credits",
+					"counter": "recurring_credits",
 					"amount": 1
 				}
 			]
@@ -6785,14 +6776,23 @@
 		],
 		"runner_turn_end": {
 			"condition": {
-				"type": "self_has_counter_gte",
-				"counter": "credits",
-				"amount": 3
+				"type": "self_counter_gte",
+				"counter": "recurring_credits",
+				"threshold": 3
 			},
 			"effects": [
 				{
 					"type": "choice_take_tag_or_trash_self",
 					"params": {}
+				}
+			]
+		},
+		"runner_steals_agenda": {
+			"effects": [
+				{
+					"type": "add_self_counters",
+					"counter": "recurring_credits",
+					"amount": 1
 				}
 			]
 		}
@@ -6839,16 +6839,27 @@
 		}
 	},
 	"keiko": {
-		"_note": "RWR Runner resource (Shaper, Console). +2 MU. First time each turn you install a companion card or spend credits from a companion card: gain 1cr. Limit 1 console per player.",
+		"_note": "RWR Runner resource (Shaper, Console). +2 MU. First time each turn you install a companion card or spend credits from a companion card: gain 1cr. Limit 1 console per player. Only the install half is implemented: the engine has no event for spending hosted credits.",
 		"passive_modifiers": [
 			{
 				"type": "mu_bonus",
 				"value": 2
 			}
 		],
-		"on_companion_install_or_spend": {
+		"console": true,
+		"runner_installs_card": {
 			"condition": {
-				"type": "first_time_this_turn"
+				"type": "and",
+				"conditions": [
+					{
+						"type": "installed_card_has_subtype",
+						"subtype": "companion"
+					},
+					{
+						"type": "first_time_this_turn",
+						"key": "keiko"
+					}
+				]
 			},
 			"effects": [
 				{
@@ -6859,12 +6870,12 @@
 					}
 				}
 			]
-		},
-		"console": true
+		}
 	},
 	"the_wizards_chest": {
 		"_note": "RWR Runner hardware (Shaper). Use only if made successful runs on HQ, R&D, and Archives this turn. Trash: choose type (hardware/program/resource), reveal top of stack until 2 of that type found, install 1 ignoring costs, shuffle rest back.",
-		"trash_ability": {
+		"click_action": {
+			"no_click_cost": true,
 			"condition": {
 				"type": "runner_ran_all_three_centrals_this_turn"
 			},
@@ -6872,9 +6883,7 @@
 				{
 					"type": "search_top_of_stack_install_by_type",
 					"params": {
-						"find_count": 2,
-						"install_count": 1,
-						"ignore_costs": true
+						"find_count": 2
 					}
 				}
 			]
@@ -9171,11 +9180,9 @@
 			},
 			"effects": [
 				{
-					"type": "add_counters_to_self",
-					"params": {
-						"counter_type": "power",
-						"amount": 1
-					}
+					"type": "add_self_counters",
+					"counter": "power",
+					"amount": 1
 				}
 			]
 		}
@@ -9202,11 +9209,9 @@
 			},
 			"effects": [
 				{
-					"type": "add_counters_to_self",
-					"params": {
-						"counter_type": "turn_str_bonus",
-						"amount": 3
-					}
+					"type": "add_self_counters",
+					"counter": "turn_str_bonus",
+					"amount": 3
 				}
 			]
 		}
@@ -9252,11 +9257,9 @@
 			},
 			"effects": [
 				{
-					"type": "add_counters_to_self",
-					"params": {
-						"counter_type": "credits",
-						"amount": 2
-					}
+					"type": "add_self_counters",
+					"counter": "credits",
+					"amount": 2
 				}
 			]
 		},
@@ -9267,11 +9270,9 @@
 			},
 			"effects": [
 				{
-					"type": "add_counters_to_self",
-					"params": {
-						"counter_type": "credits",
-						"amount": 1
-					}
+					"type": "add_self_counters",
+					"counter": "credits",
+					"amount": 1
 				}
 			]
 		},

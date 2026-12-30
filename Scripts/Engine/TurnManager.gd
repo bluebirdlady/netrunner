@@ -668,6 +668,18 @@ func _validate_action(player: String, action: GameAction) -> Dictionary:
 				var act_tag_cost: int = act_click_def.get("tag_cost", 0)
 				if act_tag_cost > 0 and ctx.runner_tags < act_tag_cost:
 					return {"ok": false, "reason": "Not enough Runner tags for %s (need %d)" % [act_card_id, act_tag_cost]}
+				# The click_action's own condition (Remastered Edition and Project Yagi-Uda need
+				# an agenda counter, The Wizard's Chest needs runs on all three centrals). It is
+				# evaluated with this card as the self card.
+				var act_cond: Dictionary = act_click_def.get("condition", {}) as Dictionary
+				if not act_cond.is_empty():
+					var act_saved: Dictionary = ctx.current_event_data
+					ctx.current_event_data = {"card_id": act_card_id,
+						"card_instance_id": action.params.get("card_instance_id", act_card_id)}
+					var act_ok: bool = interpreter._evaluate_condition(act_cond, ctx)
+					ctx.current_event_data = act_saved
+					if not act_ok:
+						return {"ok": false, "reason": "%s can't be used now." % act_card_id}
 			return {"ok": true, "reason": ""}
 
 		"gain_credits", "draw_card":
@@ -755,6 +767,7 @@ func _validate_action(player: String, action: GameAction) -> Dictionary:
 					var va_def: Dictionary = ability_registry._abilities.get(va_ic.card_id, {}) as Dictionary
 					if va_def.get("event_credits_any", false):
 						va_event_hosted += va_ic.get_counter("credits")
+				va_event_hosted += ctx.runner_event_recurring_available()
 			if ctx.get_credits(player) + va_event_hosted < max(0, record.cost):
 				return {"ok": false, "reason": "Cannot afford %s" % record.title}
 			# Check additional click costs (e.g. Lie Low, Maintenance Access: spend 1 extra click)
@@ -1588,6 +1601,9 @@ func _do_play_operation(player: String, action: GameAction) -> void:
 					ctx.runner_name(), ec_spend, ec_ic.display_name(), record.title,
 					ec_ic.get_counter("credits")])
 				ec_remaining -= ec_spend
+	# Prepaid VoicePAD: recurring credits usable to play events.
+	if player == "runner" and record.card_type == "event" and ec_remaining > 0:
+		ec_remaining -= ctx.runner_spend_event_recurring(ec_remaining)
 
 	ctx.set_credits(player, ctx.get_credits(player) - ec_remaining)
 	if not ctx.simulation_mode: emit_signal("credits_changed", player, ctx.get_credits(player))
