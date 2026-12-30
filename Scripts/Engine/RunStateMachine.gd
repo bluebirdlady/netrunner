@@ -375,6 +375,15 @@ func _phase_encounter_ice(ice_card: InstalledCard) -> void:
 			ctx.send_log("[Encounter] %s: %d dynamic ETR sub(s) from power counters." % [
 				ice_card.display_name(), _etr_count])
 
+	# Subroutines this ice gained for the rest of the run (Thunderbolt Armaments).
+	var _added_subs: Dictionary = (ctx.run_modifiers.get("ice_subs_added_this_run", {}) as Dictionary) \
+		.get(ice_card.runtime_instance_id, {}) as Dictionary
+	if not _added_subs.is_empty():
+		var _before: Array = (_added_subs.get("before", []) as Array).duplicate(true)
+		_before.append_array(subroutines)
+		_before.append_array((_added_subs.get("after", []) as Array).duplicate(true))
+		subroutines = _before
+
 	if subroutines.is_empty():
 		ctx.send_log("[Encounter] %s has no implemented subroutines — treating as blank." % ice_card.display_name())
 		# Still open a PAW even for blank ice
@@ -411,6 +420,14 @@ func _phase_encounter_ice(ice_card: InstalledCard) -> void:
 				encounter.ice_strength += _bath_bonus
 				ctx.send_log("[Encounter] %s: +%d str (server bonus in %s)." % [
 					ice_card.display_name(), _bath_bonus, ice_card.server_id.to_upper()])
+
+		# Strength this ice gained for the rest of the run (Thunderbolt Armaments).
+		var _run_bonus: int = int((ctx.run_modifiers.get("ice_strength_bonus_this_run", {}) as Dictionary) \
+			.get(ice_card.runtime_instance_id, 0))
+		if _run_bonus != 0:
+			encounter.ice_strength += _run_bonus
+			ctx.send_log("[Encounter] %s: %+d str for the remainder of the run." % [
+				ice_card.display_name(), _run_bonus])
 
 		# Midnight Sun Stavka: if run_modifiers has a stavka str bonus for this ice, apply it.
 		var _stavka_key: String = "stavka_str_" + ice_card.runtime_instance_id
@@ -537,6 +554,20 @@ func _phase_encounter_ice(ice_card: InstalledCard) -> void:
 
 		if ctx.run_ended:
 			await _phase_end()
+			return
+
+		# Bypass used during the encounter window (Afterimage, Malandragem, Physarum
+		# Entangler, an Arruaceiras Crew trash): no subroutines fire, and the flag is
+		# cleared here so it can't bypass the next piece of ice instead.
+		if ctx.run_modifiers.get("bypass_current_ice", false):
+			ctx.run_modifiers.erase("bypass_current_ice")
+			ctx.send_log("[Bypass] %s is bypassed — subroutines do not fire." % ice_card.display_name())
+			await ctx.notify_event("runner_bypasses_ice",
+				{"ice": ice_card, "card_instance_id": ice_card.runtime_instance_id}, interpreter)
+			if ctx.run_ended:
+				await _phase_end()
+				return
+			await _phase_movement()
 			return
 
 		# Proprionegation may have fired during the encounter window
@@ -2533,7 +2564,9 @@ func _execute_encounter_window(encounter: EncounterState) -> void:
 	var max_window_actions := 100
 	emit_signal("timing_window_opened", current_actor)
 
-	while not ctx.run_ended and consecutive_passes < 2:
+	# A bypass used during the encounter (encounter_ability) ends the window at once.
+	while not ctx.run_ended and consecutive_passes < 2 \
+			and not ctx.run_modifiers.get("bypass_current_ice", false):
 		if action_count >= max_window_actions:
 			push_error("RunStateMachine: encounter window hit %d-action limit — forcing close." % max_window_actions)
 			break

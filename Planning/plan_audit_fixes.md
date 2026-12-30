@@ -591,13 +591,60 @@ them and the checker skips them. Before 3.3a there were 64 gaps across about 50 
   same winner as the baseline in 45 of 50. Four matchups are unchanged; Ob vs Loup moved
   from 30% to 40% Corp wins (7/10 same winner), which is within chance at 10 games.
 
-#### 3.3b Ice and breaker abilities
+#### 3.3b Ice and breaker abilities — done
 
 Afterimage, Arruaceiras Crew, Malandragem, Physarum Entangler, Stick and Poke, Wake Implant
 v2A-JRJ, Thunderbolt Armaments, Backstitching, Mestnichestvo, Vasilisa, Lobisomem,
 Hyperbaric, Ansel 2.0's click break (`bioroid_break_clicks`), and `interface_boost` on
 Begemot, Revolver and Cat's Cradle. Several are already handled for a human Runner in
 `RunScene.gd` but not on the engine path the AI uses; move that logic into the engine.
+
+**Result (2026-12-30):** done. 24 gaps closed; 33 remain for 3.3c and 3.3d.
+
+- **Encounter abilities live in the engine.** Whether a card's encounter ability can be used
+  (its condition and its cost) is now decided by `AbilityInterpreter.encounter_mode_available()`.
+  `RunScene.gd` calls it instead of keeping its own 100-line copy, and
+  `execute_encounter_card_ability()` refuses a mode that isn't available before it marks
+  once-per-turn or pays. Using a mode now runs its effects through the normal dispatcher
+  instead of a separate 76-line mini-dispatcher.
+- **New conditions:** `encountered_ice_is_sentry`, `encountered_ice_str_lte`,
+  `host_is_non_barrier` (now also checks the trojan is hosted on *this* ice),
+  `not_triggered_this_turn_for_card`, `ice_has_subtype_any`.
+- **Bug: a bypass during the encounter didn't stop the ice.** Malandragem, Afterimage and
+  Physarum set a bypass flag mid-encounter, but the run engine only read it before the next
+  ice. So the current ice's subroutines still fired, and the *next* ice was bypassed instead.
+  The encounter window now ends when the flag is set, and the ice is passed without its
+  subroutines firing.
+- **Card fixes:**
+  - Physarum Entangler costs 1 credit per subroutine on the ice (card text), not per unbroken
+    subroutine.
+  - Arruaceiras Crew's trash mode lets the run continue instead of ending it.
+  - Thunderbolt Armaments: was keyed to an event that never fires. Now on `corp_rezzes_ice`
+    during a run, for AP or destroyer ice: +1 strength and an added "end the run unless the
+    Runner trashes 1 installed card" subroutine, both for the rest of the run.
+  - Wake Implant v2A-JRJ: spend up to 3 power counters before an R&D breach for that many
+    extra accesses.
+  - Backstitching, Mestnichestvo and Vasilisa were under keys nothing reads. Vasilisa is in the
+    NBN tuner deck and never fired before.
+  - Begemot, Revolver and Cat's Cradle had no `break` key, so they couldn't break anything.
+    They now have real break and boost blocks.
+  - Hyperbaric's boost places a power counter; power counters give strength only on breakers
+    with `strength_per_counter`. Before, *every* breaker got +1 strength per power counter,
+    so Revolver with 6 counters had +6 strength. Lobisomem's made-up `strength_per_counter`
+    is removed.
+  - Ansel 2.0: `bioroid_break_clicks` is read. One payment of 2 clicks breaks up to 2
+    subroutines.
+  - Stick and Poke's dead key is removed; it's hard-coded in `EncounterState.make`.
+- **Tests:** RulesTest 48–53. Test 49 (bypass during the encounter) fails on the old run
+  engine. Suite: 415 passed, 0 failed, 4 known failures.
+- **Self-play (50 games on baseline seeds):** no script errors. Corp win rate 38% (95% CI 26–52%),
+  against 30% for the same seeds in the baseline. 42 of 50 games had the same winner. The change
+  is in two matchups: NBN vs Zahya went from 40% to 70% Corp wins (5 of 10 winners changed),
+  where Vasilisa now places advancement counters when encountered; and Ob vs Loup from 30% to
+  40%. At 10 games per matchup both are within chance. HB still decks itself in 9 of 10 games
+  against Lat (step 4.3).
+- **For 5.4:** the Runner AI never chooses `use_encounter_ability` or `break_with_click`, so
+  none of these encounter abilities or bioroid click-breaks come up in self-play.
 
 #### 3.3c Corp cards
 
@@ -785,6 +832,10 @@ scores agendas in the logs when it can, and Corp win rate doesn't drop in any ma
 - Decide each from the evaluator, or at least default to yes for free benefits (an extra access,
   a free install during a run). Give Tāo's swap a simple rule, such as moving the
   strongest unbroken ice to the most valuable server.
+- Found in 3.3b: the Runner AI also never chooses `use_encounter_ability` (Malandragem,
+  Afterimage, Physarum Entangler, Arruaceiras Crew) or `break_with_click` on bioroids, and
+  `choose_spend_counter_amount` always returns 0 (Wake Implant). Offer these in the encounter
+  options and value them like breaks.
 - **Test:** each of the three identities acts in a scripted scenario with the AI deciding.
 
 **Phase 5 gate:** against the baseline seeds, the Runner checks unrezzed remotes, sometimes hits
@@ -883,7 +934,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.2 | G2 identity keys | done |
 | 3.3 | G3 missing handlers | in progress |
 | 3.3a | Checker + tuner-deck cards | done |
-| 3.3b | Ice and breaker abilities | |
+| 3.3b | Ice and breaker abilities | done |
 | 3.3c | Corp cards | |
 | 3.3d | Remaining Runner cards | |
 | 3.4 | G4 discard await | |

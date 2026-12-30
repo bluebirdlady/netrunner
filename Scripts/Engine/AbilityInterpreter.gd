@@ -1007,6 +1007,50 @@ func _evaluate_condition(condition: Dictionary, ctx: GameContext) -> bool:
 			# Used by effects gated on successful_run outcome (e.g. Katorga Breakout).
 			return ctx.run_successful
 
+		# ── Encounter conditions (encounter_ability modes; plan step 3.3b) ──────
+		# These read the encounter in progress from ctx's "_current_encounter" meta
+		# and the card using the ability from current_event_data.
+
+		"encountered_ice_is_sentry":
+			# Afterimage: the ice being encountered is a sentry (printed or granted).
+			return _encountered_ice_subtypes(ctx).has("sentry")
+
+		"encountered_ice_str_lte":
+			# Arruaceiras Crew: the encountered ice's current strength is <= threshold.
+			var eisl_enc: EncounterState = _current_encounter(ctx)
+			return eisl_enc != null and eisl_enc.effective_ice_strength() <= int(condition.get("threshold", 0))
+
+		"host_is_non_barrier":
+			# Physarum Entangler: the ice being encountered is this trojan's host, and it
+			# is not a barrier.
+			var hinb_enc: EncounterState = _current_encounter(ctx)
+			var hinb_self: InstalledCard = _get_self_card(ctx)
+			if hinb_enc == null or hinb_enc.ice_card == null or hinb_self == null:
+				return false
+			if hinb_self.hosted_on_id != hinb_enc.ice_card.runtime_instance_id:
+				return false
+			return not _encountered_ice_subtypes(ctx).has("barrier")
+
+		"not_triggered_this_turn_for_card":
+			# True while this card has not used the once-per-turn key this turn.
+			var nttc_self: InstalledCard = _get_self_card(ctx)
+			if nttc_self == null:
+				return true
+			var nttc_key: String = nttc_self.runtime_instance_id + ":" + str(condition.get("key", ""))
+			return not ctx.once_per_turn_triggered.get(nttc_key, false)
+
+		"ice_has_subtype_any":
+			# Thunderbolt Armaments: the ice in the current event (corp_rezzes_ice) has
+			# any of the listed subtypes. condition: { subtypes: Array }
+			var ihsa_ice: InstalledCard = ctx.current_event_data.get("ice",
+				ctx.current_event_data.get("card", null)) as InstalledCard
+			if ihsa_ice == null or ihsa_ice.card_record == null:
+				return false
+			for ihsa_st in (condition.get("subtypes", []) as Array):
+				if ihsa_ice.card_record.has_subtype(ihsa_st) or ihsa_ice.extra_subtypes.has(ihsa_st):
+					return true
+			return false
+
 		_:
 			push_error("AbilityInterpreter: unknown condition type '%s'" % ctype)
 			unknown_types["condition:" + ctype] = int(unknown_types.get("condition:" + ctype, 0)) + 1
@@ -2834,6 +2878,177 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if key != "":
 				ctx.run_modifiers[key] = value
 				ctx.send_log("Run modifier set: %s = %d" % [key, value])
+
+		# ── Encounter-ability effects (encounter_ability modes; plan step 3.3b) ──
+		# Run through execute_encounter_card_ability, which sets the card using the
+		# ability in current_event_data; the encounter comes from "_current_encounter".
+
+		"bypass_current_ice_flag":
+			# Afterimage: bypass the ice being encountered.
+			ctx.run_modifiers["bypass_current_ice"] = true
+			ctx.send_log("[Encounter] %s is bypassed." % _encountered_ice_name(ctx))
+
+		"bypass_if_ice_strength_lte":
+			# Malandragem: bypass the encountered ice if its strength is <= threshold.
+			var biisl_enc: EncounterState = _current_encounter(ctx)
+			var biisl_threshold: int = params.get("threshold", 3)
+			if biisl_enc != null and biisl_enc.effective_ice_strength() <= biisl_threshold:
+				ctx.run_modifiers["bypass_current_ice"] = true
+				ctx.send_log("[Encounter] %s bypassed (strength %d <= %d)." % [
+					_encountered_ice_name(ctx), biisl_enc.effective_ice_strength(), biisl_threshold])
+			else:
+				ctx.send_log("[Encounter] %s is above strength %d — no bypass." % [
+					_encountered_ice_name(ctx), biisl_threshold])
+
+		"bypass_rfg_self_any_ice":
+			# Malandragem (Threat 4): remove this program from the game to bypass the ice.
+			var brsai_self: InstalledCard = _get_self_card(ctx)
+			ctx.run_modifiers["bypass_current_ice"] = true
+			if brsai_self != null:
+				ctx.runner_rig.erase(brsai_self)
+				if brsai_self.hosted_on_id != "":
+					var brsai_host: InstalledCard = ctx.get_ice_by_instance_id(brsai_self.hosted_on_id)
+					if brsai_host != null:
+						brsai_host.hosted_cards.erase(brsai_self)
+				ctx.unregister_all_card_effects(brsai_self.runtime_instance_id)
+				# Removed from the game: not added to the heap.
+			ctx.send_log("[Encounter] %s removed from the game — %s bypassed." % [
+				brsai_self.display_name() if brsai_self != null else "Card", _encountered_ice_name(ctx)])
+
+		"physarum_bypass_host_ice":
+			# Physarum Entangler: pay 1 credit per subroutine on the host ice to bypass it.
+			# The cost counts every subroutine the ice has (the card says "each
+			# subroutine it has", not unbroken ones); encounter_mode_available checks it.
+			var pbhi_enc: EncounterState = _current_encounter(ctx)
+			var pbhi_cost: int = pbhi_enc.subroutines.size() if pbhi_enc != null else 0
+			if ctx.runner_available_credits() < pbhi_cost:
+				ctx.send_log("[Encounter] Physarum Entangler: cannot afford %d credits to bypass." % pbhi_cost)
+			else:
+				if pbhi_cost > 0:
+					ctx.runner_spend_credits(pbhi_cost)
+				ctx.run_modifiers["bypass_current_ice"] = true
+				ctx.send_log("[Encounter] Physarum Entangler: pays %d credits — %s bypassed." % [
+					pbhi_cost, _encountered_ice_name(ctx)])
+
+		"weaken_encountered_ice":
+			# Arruaceiras Crew: the encountered ice gets amount strength for this encounter.
+			var wei_enc: EncounterState = _current_encounter(ctx)
+			var wei_amount: int = effect.get("amount", params.get("amount", -2))
+			if wei_enc != null:
+				wei_enc.strength_modifiers += wei_amount
+				ctx.send_log("[Encounter] %s gets %d strength (now %d)." % [
+					_encountered_ice_name(ctx), wei_amount, wei_enc.effective_ice_strength()])
+
+		"trash_encountered_ice":
+			# Arruaceiras Crew: trash the encountered ice if its strength is 0 or less.
+			var tei_enc: EncounterState = _current_encounter(ctx)
+			if tei_enc == null or tei_enc.ice_card == null:
+				return
+			if tei_enc.effective_ice_strength() > 0:
+				ctx.send_log("[Encounter] %s has strength %d — cannot trash it." % [
+					_encountered_ice_name(ctx), tei_enc.effective_ice_strength()])
+				return
+			var tei_ice: InstalledCard = tei_enc.ice_card
+			var tei_server: Server = ctx.get_server(tei_ice.server_id)
+			if tei_server != null:
+				tei_server.ice.erase(tei_ice)
+			ctx.unregister_all_card_effects(tei_ice.runtime_instance_id)
+			if tei_ice.card_record != null:
+				ctx.corp_discard.append(tei_ice.card_record)
+			# The ice is gone, so there is nothing left to encounter; the run continues
+			# as if the ice had been passed (the engine ends this encounter).
+			ctx.run_modifiers["bypass_current_ice"] = true
+			ctx.send_log("[Encounter] %s trashed." % tei_ice.display_name())
+
+		# ── Thunderbolt Armaments (plan step 3.3b) ──────────────────────────────
+
+		"grant_ice_strength_bonus_this_run":
+			# The ice in the current event gets +amount strength for the rest of the run.
+			# RunStateMachine adds run_modifiers["ice_strength_bonus_this_run"] when it
+			# builds each encounter. params: { amount: int }
+			var gisb_ice: InstalledCard = ctx.current_event_data.get("ice",
+				ctx.current_event_data.get("card", null)) as InstalledCard
+			if gisb_ice == null:
+				return
+			var gisb_amount: int = params.get("amount", 1)
+			var gisb_map: Dictionary = ctx.run_modifiers.get("ice_strength_bonus_this_run", {}) as Dictionary
+			gisb_map[gisb_ice.runtime_instance_id] = int(gisb_map.get(gisb_ice.runtime_instance_id, 0)) + gisb_amount
+			ctx.run_modifiers["ice_strength_bonus_this_run"] = gisb_map
+			ctx.send_log("%s gets +%d strength for the remainder of the run." % [gisb_ice.display_name(), gisb_amount])
+
+		"add_subroutine_to_ice_this_run":
+			# The ice in the current event gains a subroutine for the rest of the run.
+			# params: { label, effects, position: "before"|"after" }
+			var asit_ice: InstalledCard = ctx.current_event_data.get("ice",
+				ctx.current_event_data.get("card", null)) as InstalledCard
+			if asit_ice == null:
+				return
+			var asit_pos: String = "before" if params.get("position", "after") == "before" else "after"
+			var asit_map: Dictionary = ctx.run_modifiers.get("ice_subs_added_this_run", {}) as Dictionary
+			var asit_entry: Dictionary = asit_map.get(asit_ice.runtime_instance_id, {"before": [], "after": []}) as Dictionary
+			(asit_entry[asit_pos] as Array).append({
+				"label": params.get("label", "Added subroutine"),
+				"effects": (params.get("effects", []) as Array).duplicate(true),
+			})
+			asit_map[asit_ice.runtime_instance_id] = asit_entry
+			ctx.run_modifiers["ice_subs_added_this_run"] = asit_map
+			ctx.send_log("%s gains \"%s\" for the remainder of the run." % [
+				asit_ice.display_name(), params.get("label", "a subroutine")])
+
+		"end_run_unless_runner_trashes_installed":
+			# Subroutine: end the run unless the Runner trashes 1 of their installed cards.
+			# The Runner chooses whether to trash, and which card.
+			var erurt_pool: Array = ctx.runner_rig.duplicate()
+			for erurt_srv in ctx.servers.values():
+				for erurt_ice in (erurt_srv as Server).ice:
+					for erurt_h in (erurt_ice as InstalledCard).hosted_cards:
+						if erurt_h is InstalledCard and not erurt_pool.has(erurt_h):
+							erurt_pool.append(erurt_h)
+			var erurt_trash := false
+			if not erurt_pool.is_empty() and ctx.runner_decision_maker != null \
+					and ctx.runner_decision_maker.has_method("choose_optional_ability"):
+				erurt_trash = await ctx.runner_decision_maker.choose_optional_ability(
+					"Trash 1 of your installed cards to stop the run ending?", ctx)
+			if not erurt_trash:
+				ctx.run_ended = true
+				ctx.send_log("Run ended.")
+				return
+			var erurt_target: InstalledCard = null
+			if ctx.runner_decision_maker.has_method("choose_trash_from_rig"):
+				erurt_target = await ctx.runner_decision_maker.choose_trash_from_rig(erurt_pool, ctx)
+			if erurt_target == null or not erurt_pool.has(erurt_target):
+				erurt_target = erurt_pool[0] as InstalledCard
+			_trash_installed_card(erurt_target, ctx)
+			if erurt_target.card_record != null:
+				ctx.runner_discard.append(erurt_target.card_record)
+			ctx.send_log("%s trashes %s; the run continues." % [ctx.runner_name(), erurt_target.display_name()])
+
+		# ── Wake Implant v2A-JRJ (plan step 3.3b) ───────────────────────────────
+
+		"may_remove_counters_for_additional_access":
+			# Before breaching one of params.servers, the Runner may remove up to
+			# params.max_counters hosted counters to access that many additional cards.
+			# params: { servers: Array, counter: String, max_counters: int }
+			var mrcfa_server: String = ctx.current_event_data.get("server_id", ctx.run_target_server)
+			if mrcfa_server not in (params.get("servers", ["rd"]) as Array):
+				return
+			var mrcfa_self: InstalledCard = _get_self_card(ctx)
+			if mrcfa_self == null:
+				return
+			var mrcfa_counter: String = params.get("counter", "power")
+			var mrcfa_max: int = mini(int(params.get("max_counters", 3)), mrcfa_self.get_counter(mrcfa_counter))
+			if mrcfa_max <= 0:
+				return
+			var mrcfa_amount: int = 0
+			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_spend_counter_amount"):
+				mrcfa_amount = await ctx.runner_decision_maker.choose_spend_counter_amount(
+					mrcfa_self, mrcfa_counter, mrcfa_max, ctx)
+			mrcfa_amount = clampi(mrcfa_amount, 0, mrcfa_max)
+			if mrcfa_amount > 0:
+				mrcfa_self.remove_counter(mrcfa_counter, mrcfa_amount)
+				ctx.run_modifiers["bonus_access"] = int(ctx.run_modifiers.get("bonus_access", 0)) + mrcfa_amount
+				ctx.send_log("%s: removes %d %s counter(s) to access %d additional card(s)." % [
+					mrcfa_self.display_name(), mrcfa_amount, mrcfa_counter, mrcfa_amount])
 
 		"run_server_access_other_root":
 			# Pinhole Threading: Run any server. If successful, instead of breaching the
@@ -17542,6 +17757,118 @@ func process_encounter_action(action: Dictionary, encounter: EncounterState,
 	return await _encounter_processor.process(action, encounter, ctx, ability_registry, self)
 
 
+# ── Encounter abilities: availability (plan step 3.3b) ────────────────────────
+# One place, used by the run UI and the engine, decides whether a card's
+# encounter_ability mode can be used now: its condition holds and its cost can be
+# paid. Conditions go through _evaluate_condition, so the checker sees them.
+
+# Every encounter_ability mode usable now, as { card_id, mode_index, label }.
+func available_encounter_modes(encounter: EncounterState, ctx: GameContext) -> Array:
+	var result: Array = []
+	var reg: AbilityRegistry = ctx.get_meta("ability_registry") as AbilityRegistry \
+		if ctx.has_meta("ability_registry") else null
+	if reg == null:
+		return result
+	var cards: Array = ctx.runner_rig.duplicate()
+	for srv in ctx.servers.values():
+		for ice in (srv as Server).ice:
+			for hosted in (ice as InstalledCard).hosted_cards:
+				if not cards.has(hosted):
+					cards.append(hosted)
+	for c in cards:
+		var card: InstalledCard = c as InstalledCard
+		if card == null:
+			continue
+		var modes: Array = ((reg._abilities.get(card.card_id, {}) as Dictionary) \
+			.get("encounter_ability", {}) as Dictionary).get("modes", []) as Array
+		for i in modes.size():
+			if encounter_mode_available(card, modes[i] as Dictionary, encounter, ctx):
+				result.append({"card_id": card.card_id, "mode_index": i,
+					"label": (modes[i] as Dictionary).get("label", "%s ability %d" % [card.display_name(), i])})
+	return result
+
+
+# Whether card can use this encounter_ability mode now: condition and cost.
+func encounter_mode_available(card: InstalledCard, mode: Dictionary,
+		encounter: EncounterState, ctx: GameContext) -> bool:
+	return encounter_mode_condition_holds(card, mode, encounter, ctx) \
+		and can_pay_encounter_mode(card, mode, encounter, ctx)
+
+
+# Whether the mode's condition holds (the run UI shows such a mode, greyed out
+# when it can't be paid for).
+func encounter_mode_condition_holds(card: InstalledCard, mode: Dictionary,
+		encounter: EncounterState, ctx: GameContext) -> bool:
+	if card == null:
+		return false
+	var cond: Dictionary = mode.get("condition", {}) as Dictionary
+	if cond.is_empty():
+		return true
+	var prev_event: Dictionary = ctx.current_event_data
+	ctx.current_event_data = prev_event.duplicate()
+	ctx.current_event_data["card_instance_id"] = card.runtime_instance_id
+	var set_meta: bool = not ctx.has_meta("_current_encounter") and encounter != null
+	if set_meta:
+		ctx.set_meta("_current_encounter", encounter)
+	var ok: bool = _evaluate_condition(cond, ctx)
+	if set_meta:
+		ctx.remove_meta("_current_encounter")
+	ctx.current_event_data = prev_event
+	return ok
+
+
+func can_pay_encounter_mode(card: InstalledCard, mode: Dictionary,
+		encounter: EncounterState, ctx: GameContext) -> bool:
+	var set_meta: bool = not ctx.has_meta("_current_encounter") and encounter != null
+	if set_meta:
+		ctx.set_meta("_current_encounter", encounter)
+	var ok: bool = _can_pay_encounter_mode(card, mode, ctx)
+	if set_meta:
+		ctx.remove_meta("_current_encounter")
+	return ok
+
+
+func _can_pay_encounter_mode(card: InstalledCard, mode: Dictionary, ctx: GameContext) -> bool:
+	var credits: int = mode.get("cost_credits", 0)
+	# Physarum Entangler's cost is 1 credit per subroutine on the ice.
+	for eff in (mode.get("effects", []) as Array):
+		if (eff as Dictionary).get("type", "") == "physarum_bypass_host_ice":
+			var enc: EncounterState = _current_encounter(ctx)
+			if enc != null:
+				credits += enc.subroutines.size()
+	if credits > 0 and ctx.runner_available_credits() < credits:
+		return false
+	if int(mode.get("cost_clicks", 0)) > ctx.runner_clicks:
+		return false
+	var stealth: int = mode.get("cost_stealth_credits", 0)
+	if stealth > 0 and ctx.runner_stealth_credits() < stealth:
+		return false
+	var counter: Dictionary = mode.get("cost_counter", {}) as Dictionary
+	if not counter.is_empty() and card.get_counter(counter.get("type", "power")) < int(counter.get("amount", 1)):
+		return false
+	return true
+
+
+func _current_encounter(ctx: GameContext) -> EncounterState:
+	return ctx.get_meta("_current_encounter") as EncounterState if ctx.has_meta("_current_encounter") else null
+
+
+func _encountered_ice_subtypes(ctx: GameContext) -> Array:
+	var enc: EncounterState = _current_encounter(ctx)
+	if enc == null or enc.ice_card == null or enc.ice_card.card_record == null:
+		return []
+	var subs: Array = enc.ice_card.card_record.subtypes.duplicate()
+	for es in enc.ice_card.extra_subtypes:
+		if not subs.has(es):
+			subs.append(es)
+	return subs
+
+
+func _encountered_ice_name(ctx: GameContext) -> String:
+	var enc: EncounterState = _current_encounter(ctx)
+	return enc.ice_card.display_name() if enc != null and enc.ice_card != null else "the ice"
+
+
 # ── Encounter card ability execution (Step-2 cards) ──────────────────────────
 # Called by EncounterProcessor when the runner chooses a use_encounter_ability action.
 
@@ -17574,6 +17901,10 @@ func execute_encounter_card_ability(card_id: String, mode_index: int,
 					if _eeca_hi != null and _eeca_hi.card_id == card_id:
 						self_card = _eeca_hi
 						break
+
+	if self_card == null or not encounter_mode_available(self_card, mode, encounter, ctx):
+		ctx.send_log("[Encounter] %s: that ability can't be used now." % card_id)
+		return
 
 	# ── Mark once-per-turn if applicable ─────────────────────────────────────
 	var eeca_opt_key: String = mode.get("once_per_turn_key", "")
@@ -17617,81 +17948,16 @@ func execute_encounter_card_ability(card_id: String, mode_index: int,
 	if self_card != null:
 		ctx.current_event_data["card_instance_id"] = self_card.runtime_instance_id
 
+	# The encounter in progress is normally already set by RunStateMachine; set it
+	# here too so the effects (which read "_current_encounter") work when called
+	# directly, e.g. from tests.
+	var eeca_set_meta: bool = not ctx.has_meta("_current_encounter")
+	if eeca_set_meta:
+		ctx.set_meta("_current_encounter", encounter)
 	for _eeca_eff in (mode.get("effects", []) as Array):
-		var _eeca_e: Dictionary = _eeca_eff as Dictionary
-		match _eeca_e.get("type", ""):
-
-			"bypass_current_ice_flag":
-				ctx.run_modifiers["bypass_current_ice"] = true
-				ctx.send_log("[Encounter] %s: %s is bypassed." % [
-					card_id, encounter.ice_card.display_name() if encounter.ice_card else "ice"])
-
-			"bypass_if_ice_strength_lte":
-				var threshold: int = (_eeca_e.get("params", {}) as Dictionary).get("threshold", 3)
-				if encounter.effective_ice_strength() <= threshold:
-					ctx.run_modifiers["bypass_current_ice"] = true
-					ctx.send_log("[Encounter] %s: %s bypassed (str %d ≤ %d)." % [
-						card_id, encounter.ice_card.display_name() if encounter.ice_card else "ice",
-						encounter.effective_ice_strength(), threshold])
-				else:
-					ctx.send_log("[Encounter] %s: Ice strength is %d — bypass threshold is %d. Ability wasted." % [
-						card_id, encounter.effective_ice_strength(), threshold])
-
-			"bypass_rfg_self_any_ice":
-				ctx.run_modifiers["bypass_current_ice"] = true
-				# Remove self from game
-				if self_card != null:
-					ctx.runner_rig.erase(self_card)
-					if self_card.hosted_on_id != "":
-						var rfg_host: InstalledCard = ctx.get_ice_by_instance_id(self_card.hosted_on_id)
-						if rfg_host != null:
-							rfg_host.hosted_cards.erase(self_card)
-					ctx.unregister_all_card_effects(self_card.runtime_instance_id)
-					# RFG — do NOT add to discard
-					ctx.send_log("[Encounter] %s: Removed from game — %s bypassed." % [
-						card_id, encounter.ice_card.display_name() if encounter.ice_card else "ice"])
-
-			"physarum_bypass_host_ice":
-				# Physarum Entangler: pay 1cr per unbroken sub → bypass (non-barrier only).
-				var physarum_unbroken: int = encounter.unbroken_indices().size()
-				if physarum_unbroken == 0:
-					# All subs already broken — bypass is still triggered
-					ctx.run_modifiers["bypass_current_ice"] = true
-					ctx.send_log("[Encounter] Physarum Entangler: all subs broken, ice bypassed.")
-				else:
-					var physarum_cost: int = physarum_unbroken * 1
-					if ctx.runner_available_credits() < physarum_cost:
-						ctx.send_log("[Encounter] Physarum Entangler: cannot afford %dcr to bypass." % physarum_cost)
-					else:
-						ctx.runner_spend_credits(physarum_cost)
-						ctx.run_modifiers["bypass_current_ice"] = true
-						ctx.send_log("[Encounter] Physarum Entangler: pays %dcr — %s bypassed." % [
-							physarum_cost, encounter.ice_card.display_name() if encounter.ice_card else "ice"])
-
-			"weaken_encountered_ice":
-				var wamount: int = _eeca_e.get("amount", -2)
-				encounter.strength_modifiers += wamount
-				ctx.send_log("[Encounter] %s: %s gets %d str modifier (effective str %d)." % [
-					card_id,
-					encounter.ice_card.display_name() if encounter.ice_card else "ice",
-					wamount, encounter.effective_ice_strength()])
-
-			"trash_encountered_ice":
-				# Arruaceiras Crew: trash the encountered ice (only if str ≤ 0).
-				if encounter.effective_ice_strength() > 0:
-					ctx.send_log("[Encounter] %s: Ice strength is %d — cannot trash." % [
-						card_id, encounter.effective_ice_strength()])
-				elif encounter.ice_card != null:
-					var tei_ice: InstalledCard = encounter.ice_card
-					var tei_server: Server = ctx.get_server(tei_ice.server_id)
-					if tei_server != null:
-						tei_server.ice.erase(tei_ice)
-					ctx.unregister_all_card_effects(tei_ice.runtime_instance_id)
-					if tei_ice.card_record != null:
-						ctx.corp_discard.append(tei_ice.card_record)
-					ctx.run_ended = true  # Ice is trashed — run ends
-					ctx.send_log("[Encounter] %s: %s trashed (str %d). Run ends." % [
-						card_id, tei_ice.display_name(), encounter.effective_ice_strength()])
+		await _execute_effect(_eeca_eff as Dictionary, ctx, null)
+	if eeca_set_meta:
+		ctx.remove_meta("_current_encounter")
 
 	# Restore event data context
 	ctx.current_event_data = eeca_prev_event_data

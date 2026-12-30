@@ -6285,34 +6285,7 @@
 		]
 	},
 	"stick_and_poke": {
-		"_note": "Criminal companion/virtual resource VP8. Cost 0. First time each turn you encounter ice, that ice gains a subroutine '[sub] Do 1 net damage. The Runner draws 1 card.' placed before its other subroutines for that encounter.",
-		"first_ice_encounter_per_turn": {
-			"effects": [
-				{
-					"type": "add_subroutine_to_current_ice",
-					"params": {
-						"position": "before",
-						"label": "Do 1 net damage. The Runner draws 1 card.",
-						"effects": [
-							{
-								"type": "deal_damage",
-								"params": {
-									"damage_type": "net",
-									"amount": 1
-								}
-							},
-							{
-								"type": "draw_cards",
-								"params": {
-									"subject": "runner",
-									"amount": 1
-								}
-							}
-						]
-					}
-				}
-			]
-		}
+		"_note": "Criminal companion/virtual resource VP8. Cost 0. First time each turn you encounter ice, that ice gains a subroutine '[sub] Do 1 net damage. The Runner draws 1 card.' placed before its other subroutines for that encounter. Implemented in EncounterState.make by card id (once per turn, the first encounter gains the subroutine before the others)."
 	},
 	"lethe": {
 		"_note": "Corp ice VP51. Sentry-Observer str 6. Whenever runner bypasses or fully breaks: give runner 1 tag. Sub1: corp may move 1 Archives card to top or bottom of R&D. Sub2: add 1 installed runner card to grip.",
@@ -6709,7 +6682,7 @@
 		}
 	},
 	"lobisomem": {
-		"_note": "RWR Runner program (Criminal). Dual icebreaker: decoder + fracter. Install: 1 power counter. +1 strength per power counter. 1cr: break 1 code gate sub. Barrier: spend 1 power counter overhead + 1cr: break 1 barrier sub. 1cr: +2 strength.",
+		"_note": "RWR Runner program (Criminal). Dual icebreaker: decoder + fracter. Install: 1 power counter; whenever it fully breaks a code gate: 1 power counter. 1cr: break 1 code gate sub. X cr + 1 hosted power counter: break X barrier subs. 1cr: +2 strength. (No strength from counters.)",
 		"on_rez": {
 			"effects": [
 				{
@@ -6719,7 +6692,6 @@
 				}
 			]
 		},
-		"strength_per_counter": 1,
 		"break": {
 			"subtype_restriction": "code_gate",
 			"cost_per_sub": 1,
@@ -6782,7 +6754,7 @@
 		}
 	},
 	"hyperbaric": {
-		"_note": "RWR Runner program (Shaper). Code gate icebreaker. Install: place 1 power counter. +1 strength per hosted counter. 1cr: break 1 code gate subroutine. 2cr: place 1 power counter.",
+		"_note": "RWR Runner program (Shaper). Code gate icebreaker. Install: place 1 power counter. +1 strength per hosted counter. 1cr: break 1 code gate subroutine. 2cr: place 1 power counter. The 2cr ability is a boost that places the counter (permanent strength via strength_per_counter).",
 		"on_rez": {
 			"effects": [
 				{
@@ -6798,10 +6770,10 @@
 			"cost_per_sub": 1,
 			"subs_per_use": 1
 		},
-		"add_counter_ability": {
+		"boost": {
 			"cost": 2,
-			"counter": "power",
-			"amount": 1
+			"strength_gained": 1,
+			"places_counter": "power"
 		}
 	},
 	"trickster_taka": {
@@ -6870,16 +6842,17 @@
 				}
 			]
 		},
-		"on_breach": {
-			"condition": {
-				"type": "breach_target_is",
-				"server": "rd"
-			},
+		"before_breach": {
 			"effects": [
 				{
 					"type": "may_remove_counters_for_additional_access",
-					"counter": "power",
-					"max_counters": 3
+					"params": {
+						"servers": [
+							"rd"
+						],
+						"counter": "power",
+						"max_counters": 3
+					}
 				}
 			]
 		}
@@ -7382,12 +7355,20 @@
 	},
 	"thunderbolt_armaments_peace_through_power": {
 		"_note": "RWR Corp identity (HB). Whenever you rez a piece of AP or destroyer ice during a run: that ice gets +1 strength and gains '[sub] End the run unless the Runner trashes 1 installed card.' after its other subroutines for the remainder of that run.",
-		"on_rez_ice_during_run": {
+		"corp_rezzes_ice": {
 			"condition": {
-				"type": "ice_has_subtype_any",
-				"subtypes": [
-					"ap",
-					"destroyer"
+				"type": "and",
+				"conditions": [
+					{
+						"type": "run_active"
+					},
+					{
+						"type": "ice_has_subtype_any",
+						"subtypes": [
+							"ap",
+							"destroyer"
+						]
+					}
 				]
 			},
 			"effects": [
@@ -10905,7 +10886,7 @@
 	"mestnichestvo": {
 		"_note": "Midnight Sun Corp ice (HB, code gate, str 3, cost 2). Advanceable. When Runner encounters this ice, Corp may remove 1 hosted advancement counter — Runner loses 3[credit]. [subroutine] Runner loses 3[credit]. [subroutine] End the run.",
 		"advanceable": true,
-		"on_encounter_ice": {
+		"on_encounter_self": {
 			"condition": {
 				"type": "self_is_rezzed"
 			},
@@ -11128,7 +11109,7 @@
 	},
 	"vasilisa": {
 		"_note": "Midnight Sun Corp ice (HB, code gate, str 2, cost 1). When Runner encounters this ice: Corp may pay 1[credit] → place 1 advancement counter on an installed card. [subroutine] Give the Runner 1 tag.",
-		"on_encounter_ice": {
+		"on_encounter_self": {
 			"condition": {
 				"type": "self_is_rezzed"
 			},
@@ -11256,12 +11237,11 @@
 				}
 			]
 		},
-		"interface_break": {
+		"break": {
 			"subtype_restriction": "barrier",
+			"cost_per_sub": 1,
+			"subs_per_use": 0,
 			"flat_break_cost": 1
-		},
-		"interface_boost": {
-			"cost_per_str": 1
 		}
 	},
 	"revolver": {
@@ -11275,7 +11255,7 @@
 				}
 			]
 		},
-		"interface_break": {
+		"break": {
 			"subtype_restriction": "sentry",
 			"subs_per_use": 1,
 			"dual_cost_options": [
@@ -11288,9 +11268,9 @@
 				}
 			]
 		},
-		"interface_boost": {
-			"cost_per_str": 2,
-			"str_per_use": 3
+		"boost": {
+			"cost": 2,
+			"strength_gained": 3
 		}
 	},
 	"endurance": {
@@ -11460,12 +11440,14 @@
 				"subtype": "code_gate"
 			}
 		],
-		"interface_break": {
+		"break": {
 			"subtype_restriction": "code_gate",
-			"cost_per_sub": 1
+			"cost_per_sub": 1,
+			"subs_per_use": 1
 		},
-		"interface_boost": {
-			"cost_per_str": 1
+		"boost": {
+			"cost": 1,
+			"strength_gained": 1
 		}
 	},
 	"hakarl_1_0": {
@@ -11682,7 +11664,7 @@
 				}
 			]
 		},
-		"on_encounter_ice": {
+		"encounter_ice": {
 			"condition": {
 				"type": "run_target_is_mark"
 			},

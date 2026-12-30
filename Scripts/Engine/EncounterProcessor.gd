@@ -311,7 +311,14 @@ func _do_boost(action: Dictionary, encounter: EncounterState,
 	else:
 		ctx.runner_spend_credits(total_cost)
 
-	if boost_dict.get("target_ice", false):
+	if boost_dict.get("places_counter", "") != "":
+		# Hyperbaric: "2[credit]: Place 1 power counter on this program." The counter
+		# is permanent strength through strength_per_counter, not a temporary boost.
+		var pc_type: String = boost_dict.get("places_counter", "")
+		breaker.add_counter(pc_type, times)
+		ctx.send_log("[Encounter] %s places %d %s counter(s) (now strength %d). Cost: %d cr." % [
+			breaker.display_name(), times, pc_type, encounter.get_breaker_strength(breaker), total_cost])
+	elif boost_dict.get("target_ice", false):
 		# Corsair and similar: reduce the encountered ice's strength rather than boosting the breaker.
 		encounter.ice_strength -= total_boost
 		ctx.send_log("[Encounter] %s: %s loses %d str (now %d). Cost: %d stealth cr." % [
@@ -815,8 +822,14 @@ func _do_break_with_click(action: Dictionary, encounter: EncounterState, ctx: Ga
 	if ctx.runner_bioroid_paid_abilities_suppressed:
 		ctx.send_log("[Encounter] Cannot use bioroid paid abilities this turn (Hákarl 1.0 effect).")
 		return false
-	if ctx.runner_clicks < 1:
-		ctx.send_log("[Encounter] Runner has no clicks to spend.")
+	# Most bioroids: lose [click] to break 1 subroutine. Ansel 2.0 (bioroid_break_clicks: 2):
+	# lose [click][click] to break up to 2; the second break of a block is prepaid.
+	var bwc_ice_def: Dictionary = ability_registry._abilities.get(
+		encounter.ice_card.card_id, {}) as Dictionary if encounter.ice_card != null else {}
+	var bwc_block: int = maxi(1, int(bwc_ice_def.get("bioroid_break_clicks", 1)))
+	var bwc_clicks_due: int = 0 if encounter.bioroid_prepaid_breaks > 0 else bwc_block
+	if ctx.runner_clicks < bwc_clicks_due:
+		ctx.send_log("[Encounter] Runner needs %d click(s) to use this ability." % bwc_clicks_due)
 		return false
 	var sub_index: int = action.get("sub_index", -1)
 	if sub_index < 0 or sub_index >= encounter.subroutines.size():
@@ -825,10 +838,15 @@ func _do_break_with_click(action: Dictionary, encounter: EncounterState, ctx: Ga
 	if encounter.is_broken(sub_index):
 		ctx.send_log("[Encounter] Subroutine %d already broken." % sub_index)
 		return true
-	ctx.runner_clicks -= 1
+	if bwc_clicks_due > 0:
+		ctx.runner_clicks -= bwc_clicks_due
+		encounter.bioroid_prepaid_breaks = bwc_block - 1
+	else:
+		encounter.bioroid_prepaid_breaks -= 1
 	encounter.break_subroutine(sub_index)
 	var sub_label: String = (encounter.subroutines[sub_index] as Dictionary).get("label", "sub %d" % sub_index)
-	ctx.send_log("[Encounter] Runner spends 1 click to break '%s'. (%d clicks remaining)" % [
+	ctx.send_log("[Encounter] Runner %s to break '%s'. (%d clicks remaining)" % [
+		"spends %d click(s)" % bwc_clicks_due if bwc_clicks_due > 0 else "uses a prepaid break",
 		sub_label, ctx.runner_clicks
 	])
 	# Tyr: each [lose click] break grants the Corp +1 allotted click for their next turn.

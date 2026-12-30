@@ -51,6 +51,16 @@ extends Control
 #  45. SDS Drone Deployment: stealing costs 1 installed program; none installed, no steal
 #  46. Pinhole Threading: substitute access to another server's root; agendas protected
 #  47. Keiko, Marrow and Rotary give their MU bonus
+#  48. Encounter abilities: the engine decides availability (Malandragem, Physarum Entangler,
+#      Arruaceiras Crew), and using one runs through the normal effect dispatcher
+#  49. A bypass used during the encounter stops that ice's subroutines (full run)
+#  50. Thunderbolt Armaments: AP/destroyer ice rezzed during a run gets +1 strength and an
+#      added subroutine for the run; the subroutine ends the run unless the Runner trashes
+#  51. Breakers: power counters give strength only with strength_per_counter (Revolver,
+#      Hyperbaric); Begemot, Revolver and Cat's Cradle break and boost
+#  52. Ansel 2.0: lose [click][click] to break up to 2 subroutines
+#  53. Vasilisa, Mestnichestvo and Backstitching register their encounter abilities;
+#      Wake Implant spends counters for extra R&D accesses
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -127,6 +137,12 @@ func _on_run_pressed() -> void:
 	await _test_sds_steal_costs_program()
 	await _test_pinhole_threading()
 	_test_console_mu_bonus()
+	await _test_encounter_ability_availability()
+	await _test_mid_encounter_bypass_stops_subs()
+	await _test_thunderbolt_armaments()
+	_test_breaker_counters_and_blocks()
+	await _test_ansel_two_click_break()
+	await _test_encounter_keys_and_wake_implant()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -915,34 +931,19 @@ func _test_mic_has_etr() -> void:
 # Effect/condition/modifier types and ability keys with no handler yet (plan step 3.3).
 # Test 42 fails on a gap missing from this list and on an entry that is now handled.
 const KNOWN_UNHANDLED := [
-	"condition:breach_target_is",
-	"condition:encountered_ice_is_sentry",
-	"condition:encountered_ice_str_lte",
 	"condition:first_time_this_turn",
-	"condition:host_is_non_barrier",
-	"condition:ice_has_subtype_any",
 	"condition:installed_card_type_is",
-	"condition:not_triggered_this_turn_for_card",
 	"condition:self_has_counter_gte",
 	"condition:self_is_installed",
 	"effect:add_counters_to_self",
-	"effect:add_subroutine_to_current_ice",
-	"effect:add_subroutine_to_ice_this_run",
-	"effect:bypass_current_ice_flag",
-	"effect:bypass_if_ice_strength_lte",
-	"effect:bypass_rfg_self_any_ice",
 	"effect:choice_take_tag_or_trash_self",
 	"effect:corp_move_archives_card_to_rd",
-	"effect:end_run_unless_runner_trashes_installed",
 	"effect:flip_archives_card_faceup",
-	"effect:grant_ice_strength_bonus_this_run",
 	"effect:install_from_archives_or_hq_free",
 	"effect:install_rez_from_hq_with_discount",
 	"effect:look_at_rd_top_may_trash",
-	"effect:may_remove_counters_for_additional_access",
 	"effect:move_archives_card_to_hq",
 	"effect:move_self_to_another_server_root_optional",
-	"effect:physarum_bypass_host_ice",
 	"effect:place_advancement_counter_on_installed",
 	"effect:place_advancement_counters_conditional",
 	"effect:reduce_stolen_agenda_points",
@@ -950,26 +951,17 @@ const KNOWN_UNHANDLED := [
 	"effect:search_any_zone_for_agenda_add_to_hq_or_rd_bottom",
 	"effect:search_rd_by_subtypes_add_to_hq",
 	"effect:search_top_of_stack_install_by_type",
-	"effect:trash_encountered_ice",
-	"effect:weaken_encountered_ice",
-	"key:add_counter_ability",
 	"key:additional_cost_spend_click",
-	"key:bioroid_break_clicks",
 	"key:corp_turn_begin",
 	"key:expendable_action",
-	"key:first_ice_encounter_per_turn",
 	"key:hq_reveal_action",
-	"key:interface_boost",
 	"key:must_reveal",
 	"key:on_bypass_or_fully_broken",
 	"key:on_companion_install_or_spend",
 	"key:on_corp_trashes_from_rd",
-	"key:on_encounter_ice",
 	"key:on_expendable_action_resolved",
 	"key:on_operation_resolved",
-	"key:on_rez_ice_during_run",
 	"key:on_steal_agenda",
-	"key:strength_per_counter",
 	"key:trash_ability",
 	"modifier:runner_event_recurring_credits",
 ]
@@ -1155,6 +1147,232 @@ func _test_console_mu_bonus() -> void:
 		ctx.runner_rig.append(card)
 		tm._register_card_listeners(card)
 		_expect_eq("%s MU bonus" % spec[0], ctx.runner_mu_bonus(), spec[1])
+	_log("")
+
+
+func _runner_program(ctx: GameContext, id: String, counters: int = 0) -> InstalledCard:
+	var rec := _plain_card(id, "program")
+	rec.side = "runner"
+	var c := InstalledCard.make_runtime_instance(rec, "", "rig", true)
+	if counters > 0:
+		c.add_counter("power", counters)
+	ctx.runner_rig.append(c)
+	return c
+
+
+func _ice_card(id: String, subtypes: Array, strength: int, server_id: String) -> InstalledCard:
+	var rec := _plain_card(id, "ice")
+	rec.subtypes = subtypes
+	rec.strength = strength
+	return InstalledCard.make_runtime_instance(rec, server_id, "ice", true)
+
+
+func _encounter_with(ice: InstalledCard, subs: int, ctx: GameContext) -> EncounterState:
+	var sub_list: Array = []
+	for i in subs:
+		sub_list.append({"label": "End the run.", "effects": [{"type": "end_run"}]})
+	return EncounterState.make(ice, sub_list, [], ctx)
+
+
+func _test_encounter_ability_availability() -> void:
+	_log("[b]Test 48[/b] — encounter abilities: availability and use go through the engine")
+	var defs: Dictionary = _ability_registry._abilities
+	# Malandragem: 1 power counter, once per turn; bypass only at strength <= 3.
+	var ctx := _make_ctx()
+	var interp := tm_interpreter(ctx)
+	var mal := _runner_program(ctx, "malandragem", 2)
+	var mode0: Dictionary = (defs["malandragem"]["encounter_ability"]["modes"] as Array)[0]
+	var weak := _encounter_with(_ice_card("ice_w", ["code_gate"], 3, "hq"), 1, ctx)
+	_expect_eq("malandragem: available", interp.encounter_mode_available(mal, mode0, weak, ctx), true)
+	await interp.execute_encounter_card_ability("malandragem", 0, weak, ctx)
+	_expect_eq("malandragem: ice bypassed", ctx.run_modifiers.get("bypass_current_ice", false), true)
+	_expect_eq("malandragem: counter spent", mal.get_counter("power"), 1)
+	_expect_eq("malandragem: not again this turn", interp.encounter_mode_available(mal, mode0, weak, ctx), false)
+
+	# Physarum Entangler: only on its host, only if the host is not a barrier; cost =
+	# 1 credit per subroutine the ice has.
+	var c2 := _make_ctx()
+	var i2 := tm_interpreter(c2)
+	var host := _ice_card("host_gate", ["code_gate"], 4, "hq")
+	var other := _ice_card("other_gate", ["code_gate"], 4, "hq")
+	var phys := _runner_program(c2, "physarum_entangler")
+	phys.hosted_on_id = host.runtime_instance_id
+	var pmode: Dictionary = (defs["physarum_entangler"]["encounter_ability"]["modes"] as Array)[0]
+	c2.runner_credits = 1
+	_expect_eq("physarum: host with 2 subs, 1 credit: can't pay",
+		i2.encounter_mode_available(phys, pmode, _encounter_with(host, 2, c2), c2), false)
+	c2.runner_credits = 2
+	_expect_eq("physarum: host, 2 credits: available",
+		i2.encounter_mode_available(phys, pmode, _encounter_with(host, 2, c2), c2), true)
+	_expect_eq("physarum: other ice: not available",
+		i2.encounter_mode_available(phys, pmode, _encounter_with(other, 2, c2), c2), false)
+	var barrier_host := _ice_card("host_wall", ["barrier"], 4, "hq")
+	phys.hosted_on_id = barrier_host.runtime_instance_id
+	_expect_eq("physarum: barrier host: not available",
+		i2.encounter_mode_available(phys, pmode, _encounter_with(barrier_host, 2, c2), c2), false)
+
+	# Arruaceiras Crew: take a tag for -2 strength; the trash mode needs strength <= 0.
+	var c3 := _make_ctx()
+	var i3 := tm_interpreter(c3)
+	var crew_rec := _plain_card("arruaceiras_crew", "resource")
+	crew_rec.side = "runner"
+	var crew := InstalledCard.make_runtime_instance(crew_rec, "", "rig", true)
+	c3.runner_rig.append(crew)
+	c3.runner_clicks = 1
+	var amodes: Array = defs["arruaceiras_crew"]["encounter_ability"]["modes"] as Array
+	var enc3 := _encounter_with(_ice_card("ice_2", ["sentry"], 2, "hq"), 1, c3)
+	_expect_eq("crew: trash mode needs strength <= 0", i3.encounter_mode_available(crew, amodes[1], enc3, c3), false)
+	await i3.execute_encounter_card_ability("arruaceiras_crew", 0, enc3, c3)
+	_expect_eq("crew: took 1 tag", c3.runner_tags, 1)
+	_expect_eq("crew: ice at strength 0", enc3.effective_ice_strength(), 0)
+	_expect_eq("crew: trash mode now available", i3.encounter_mode_available(crew, amodes[1], enc3, c3), true)
+	_log("")
+
+
+class _StubCorpNoRez extends RefCounted:
+	func choose_rez(_card: InstalledCard, _ctx: GameContext) -> bool:
+		return false
+
+
+class _StubRunnerMalandragemOnce extends RefCounted:
+	var used := false
+	func choose_encounter_action(_encounter: EncounterState, _ctx: GameContext) -> Dictionary:
+		if not used:
+			used = true
+			return {"type": "use_encounter_ability", "card_id": "malandragem", "mode_index": 0}
+		return {"type": "done"}
+	func choose_jack_out(_ctx: GameContext) -> bool:
+		return false
+	func choose_trash(_card: CardRecord, _ctx: GameContext) -> bool:
+		return false
+
+
+func _test_mid_encounter_bypass_stops_subs() -> void:
+	_log("[b]Test 49[/b] — a bypass used during the encounter stops that ice's subroutines")
+	var ctx := _make_ctx()
+	ctx.corp_decision_maker = _StubCorpNoRez.new()
+	ctx.runner_decision_maker = _StubRunnerMalandragemOnce.new()
+	_runner_program(ctx, "malandragem", 2)
+	var remote := ctx.create_remote_server()
+	var ice := _ice_card("palisade", ["barrier"], 2, remote.server_id)
+	remote.install_ice(ice)
+	var machine := RunStateMachine.new(ctx, _ability_registry)
+	ctx.set_meta("run_state_machine", machine)
+	await machine.execute(remote.server_id)
+	_expect_eq("run successful (End the run did not fire)", ctx.run_successful, true)
+	_expect_eq("bypass logged", _log_index(ctx, "is bypassed — subroutines do not fire") >= 0, true)
+	_log("")
+
+
+class _StubRunnerTrashOrNot extends RefCounted:
+	var trash := true
+	func choose_optional_ability(_prompt: String, _ctx: GameContext) -> bool:
+		return trash
+	func choose_trash_from_rig(candidates: Array, _ctx: GameContext) -> InstalledCard:
+		return candidates[0]
+
+
+func _test_thunderbolt_armaments() -> void:
+	_log("[b]Test 50[/b] — Thunderbolt Armaments")
+	var tdef: Dictionary = _ability_registry._abilities["thunderbolt_armaments_peace_through_power"]["corp_rezzes_ice"]
+	for case in [["ap", true, true], ["barrier", true, false], ["ap", false, false]]:
+		var ctx := _make_ctx()
+		ctx.run_active = case[1]
+		ctx.register_listener("corp_rezzes_ice", "identity_corp", tdef)
+		var ice := _ice_card("tb_ice", [case[0]], 3, "hq")
+		await ctx.notify_event("corp_rezzes_ice", {"ice": ice}, tm_interpreter(ctx))
+		var bonus: int = int((ctx.run_modifiers.get("ice_strength_bonus_this_run", {}) as Dictionary).get(ice.runtime_instance_id, 0))
+		var added: Dictionary = (ctx.run_modifiers.get("ice_subs_added_this_run", {}) as Dictionary).get(ice.runtime_instance_id, {}) as Dictionary
+		var label := "%s ice, run %s" % [case[0], "active" if case[1] else "inactive"]
+		_expect_eq("%s: +1 strength" % label, bonus == 1, case[2])
+		_expect_eq("%s: subroutine added after the others" % label, (added.get("after", []) as Array).size() == 1, case[2])
+	# The added subroutine: the Runner trashes a card to keep the run going, or it ends.
+	var sub_effects: Array = tdef["effects"][1]["params"]["effects"]
+	for trash in [true, false]:
+		var c2 := _make_ctx()
+		c2.run_active = true
+		var stub := _StubRunnerTrashOrNot.new()
+		stub.trash = trash
+		c2.runner_decision_maker = stub
+		var prog := _runner_program(c2, "victim")
+		await tm_interpreter(c2).execute_trigger({"effects": sub_effects}, c2)
+		_expect_eq("Runner %s: run ended" % ("trashes" if trash else "declines"), c2.run_ended, not trash)
+		_expect_eq("Runner %s: card trashed" % ("trashes" if trash else "declines"), not c2.runner_rig.has(prog), trash)
+	_log("")
+
+
+func _test_breaker_counters_and_blocks() -> void:
+	_log("[b]Test 51[/b] — breaker power counters, and Begemot/Revolver/Cat's Cradle blocks")
+	var ctx := _make_ctx()
+	var ice := _ice_card("any_sentry", ["sentry"], 5, "hq")
+	var revolver := _runner_program(ctx, "revolver", 6)
+	revolver.card_record.strength = 1
+	var hyper := _runner_program(ctx, "hyperbaric", 2)
+	hyper.card_record.strength = 0
+	var enc := EncounterState.make(ice, [], [revolver, hyper], ctx)
+	_expect_eq("revolver: 6 counters give no strength", enc.get_breaker_strength(revolver), 1)
+	_expect_eq("hyperbaric: +1 per counter", enc.get_breaker_strength(hyper), 2)
+	for id in ["begemot", "revolver", "cats_cradle"]:
+		_expect_eq("%s is an icebreaker with a boost or flat break" % id,
+			_ability_registry.is_icebreaker(id) and (_ability_registry.get_boost(id) != null or id == "begemot"), true)
+	_expect_eq("hyperbaric's boost places a power counter",
+		(_ability_registry.get_boost("hyperbaric") as Dictionary).get("places_counter", ""), "power")
+	_log("")
+
+
+func _test_ansel_two_click_break() -> void:
+	_log("[b]Test 52[/b] — Ansel 2.0: lose [click][click] to break up to 2 subroutines")
+	var ctx := _make_ctx()
+	ctx.runner_clicks = 4
+	var ansel := _ice_card("ansel_2_0", ["sentry", "bioroid"], 5, "hq")
+	var enc := _encounter_with(ansel, 4, ctx)
+	var interp := tm_interpreter(ctx)
+	await interp.process_encounter_action({"type": "break_with_click", "sub_index": 0}, enc, ctx, _ability_registry)
+	_expect_eq("first break: 2 clicks", ctx.runner_clicks, 2)
+	await interp.process_encounter_action({"type": "break_with_click", "sub_index": 1}, enc, ctx, _ability_registry)
+	_expect_eq("second break: prepaid", ctx.runner_clicks, 2)
+	await interp.process_encounter_action({"type": "break_with_click", "sub_index": 2}, enc, ctx, _ability_registry)
+	_expect_eq("third break: 2 more clicks", ctx.runner_clicks, 0)
+	_expect_eq("three subroutines broken", enc.broken_indices.size(), 3)
+	_log("")
+
+
+class _StubRunnerSpendsAll extends RefCounted:
+	func choose_spend_counter_amount(_card: InstalledCard, _counter: String, max_amount: int, _ctx: GameContext) -> int:
+		return max_amount
+
+
+func _test_encounter_keys_and_wake_implant() -> void:
+	_log("[b]Test 53[/b] — encounter ability keys; Wake Implant")
+	for id in ["vasilisa", "mestnichestvo"]:
+		_expect_eq("%s has a when-encountered ability" % id, _ability_registry.get_on_encounter_self(id).size(), 1)
+	var ctx := _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var bs_rec := _plain_card("backstitching", "resource")
+	bs_rec.side = "runner"
+	var bs := InstalledCard.make_runtime_instance(bs_rec, "", "rig", true)
+	ctx.runner_rig.append(bs)
+	tm._register_card_listeners(bs)
+	var listens := false
+	for l in (ctx._event_listeners.get("encounter_ice", []) as Array):
+		if (l as Dictionary).get("card_instance_id", "") == bs.runtime_instance_id:
+			listens = true
+	_expect_eq("backstitching listens for encounter_ice", listens, true)
+
+	for server in ["rd", "hq"]:
+		var c2 := _make_ctx()
+		c2.runner_decision_maker = _StubRunnerSpendsAll.new()
+		var t2 := TurnManager.new(c2, _ability_registry)
+		var wi_rec := _plain_card("wake_implant_v2a_jrj", "hardware")
+		wi_rec.side = "runner"
+		var wi := InstalledCard.make_runtime_instance(wi_rec, "", "rig", true)
+		wi.add_counter("power", 2)
+		c2.runner_rig.append(wi)
+		t2._register_card_listeners(wi)
+		await c2.notify_event("before_breach", {"server_id": server}, t2.interpreter)
+		_expect_eq("wake implant, %s breach: extra accesses" % server,
+			int(c2.run_modifiers.get("bonus_access", 0)), 2 if server == "rd" else 0)
+		_expect_eq("wake implant, %s breach: counters left" % server, wi.get_counter("power"), 0 if server == "rd" else 2)
 	_log("")
 
 

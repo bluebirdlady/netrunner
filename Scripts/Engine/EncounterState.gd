@@ -43,6 +43,9 @@ var fracter_only_break: bool = false
 # Read by RunStateMachine after the encounter to populate last_ice_broken_with_decoder,
 # which on_runner_passes conditions (VSA: "ice_not_broken_with_decoder") then check.
 var broken_with_decoder: bool = false
+# Bioroid click-break paid for in a block (Ansel 2.0: lose [click][click] to break up
+# to 2): breaks still owed from the last payment, used before any more clicks.
+var bioroid_prepaid_breaks: int = 0
 
 
 # ── Construction ──────────────────────────────────────────────────────────────
@@ -152,8 +155,10 @@ static func make(ice: InstalledCard, subs: Array, breakers: Array, game_ctx: Obj
 func get_breaker_strength(breaker: InstalledCard) -> int:
 	# Check for dynamic base strength override (e.g. Echelon/Unity: strength = installed icebreakers)
 	var base: int = _resolve_breaker_base_strength(breaker)
-	# Permanent strength from power counters (e.g. Marjanah: +1 per ice passed)
-	var permanent: int = breaker.get_counter("power")
+	# Strength from hosted power counters, only for breakers whose text grants it
+	# ("strength_per_counter" in abilities.json, e.g. Hyperbaric). Other breakers
+	# keep power counters as a resource (Revolver, Lobisomem, Propeller).
+	var permanent: int = breaker.get_counter("power") * _strength_per_counter(breaker)
 	var boost: int = temp_strength_boosts.get(breaker.runtime_instance_id, 0)
 	var board_bonus: int = 0
 	if ctx != null and ctx.has_method("query_breaker_strength_bonus"):
@@ -166,6 +171,15 @@ func get_breaker_strength(breaker: InstalledCard) -> int:
 	# Stored as "turn_str_bonus" counter; cleared at runner turn start by TurnManager.
 	var turn_bonus: int = breaker.get_counter("turn_str_bonus")
 	return base + permanent + boost + board_bonus + gamedragon_bonus - breaker_strength_penalty + turn_bonus
+
+
+func _strength_per_counter(breaker: InstalledCard) -> int:
+	if ctx == null or not ctx.has_meta("ability_registry"):
+		return 0
+	var reg: Object = ctx.get_meta("ability_registry")
+	if reg == null:
+		return 0
+	return int((reg._abilities.get(breaker.card_id, {}) as Dictionary).get("strength_per_counter", 0))
 
 
 func _resolve_breaker_base_strength(breaker: InstalledCard) -> int:

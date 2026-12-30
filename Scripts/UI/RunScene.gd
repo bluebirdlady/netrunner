@@ -29,6 +29,16 @@ signal suffer_damage_or_etr_resolved(take_damage: bool)
 var ctx:              GameContext
 var ability_registry: AbilityRegistry
 var run_machine:      RunStateMachine
+# Encounter-ability conditions and costs come from the engine, so the buttons
+# match what the engine accepts. Uses the run's interpreter when there is one.
+var _fallback_rules: AbilityInterpreter = null
+var _encounter_rules: AbilityInterpreter:
+	get:
+		if run_machine != null and run_machine.interpreter != null:
+			return run_machine.interpreter
+		if _fallback_rules == null:
+			_fallback_rules = AbilityInterpreter.new()
+		return _fallback_rules
 
 # ── State ─────────────────────────────────────────────────────────────────────
 var _current_server:  Server = null
@@ -817,8 +827,9 @@ func show_encounter_prompt(encounter: EncounterState) -> Dictionary:
 		var _enc_modes: Array = _enc_adef.get("modes", []) as Array
 		for _enc_mi in range(_enc_modes.size()):
 			var _enc_mode: Dictionary = _enc_modes[_enc_mi] as Dictionary
-			# Check per-mode condition
-			if not _eval_encounter_mode_condition(_enc_mode, encounter, ctx, _enc_rc):
+			# Condition and cost are decided by the engine (AbilityInterpreter), so the UI
+			# offers exactly what the engine will accept.
+			if not _encounter_rules.encounter_mode_condition_holds(_enc_rc, _enc_mode, encounter, ctx):
 				continue
 			if not _enc_ab_section_shown:
 				_add_section("ENCOUNTER ABILITIES:")
@@ -826,7 +837,7 @@ func show_encounter_prompt(encounter: EncounterState) -> Dictionary:
 			var _enc_card_captured: InstalledCard = _enc_rc
 			var _enc_mode_idx_captured: int = _enc_mi
 			var _enc_mode_lbl: String = _enc_mode.get("label", "%s ability %d" % [_enc_rc.display_name(), _enc_mi])
-			var _enc_can_afford: bool = _can_afford_encounter_mode(_enc_mode, ctx, _enc_rc)
+			var _enc_can_afford: bool = _encounter_rules.can_pay_encounter_mode(_enc_rc, _enc_mode, encounter, ctx)
 			var _enc_btn := _add_btn(
 				_enc_mode_lbl,
 				func(): encounter_action_resolved.emit({
@@ -1105,106 +1116,6 @@ func show_choose_subs_to_break_prompt(candidates: Array, max_count: int, encount
 
 	_clear_actions()
 	return selected
-
-
-# ── Encounter ability condition helpers ──────────────────────────────────────
-
-## Returns true when the encounter_ability mode's condition is satisfied.
-## Supports a subset of condition types sufficient for Step-2 cards.
-func _eval_encounter_mode_condition(mode: Dictionary, encounter: EncounterState,
-		game_ctx: GameContext, card: InstalledCard) -> bool:
-	var cond: Dictionary = mode.get("condition", {}) as Dictionary
-	if cond.is_empty():
-		return true
-
-	var ctype: String = cond.get("type", "")
-	match ctype:
-		"self_counter_gte":
-			var counter: String = cond.get("counter", "power")
-			var threshold: int  = cond.get("threshold", 1)
-			return card.get_counter(counter) >= threshold
-
-		"threat_gte":
-			var value: int = cond.get("value", 4)
-			return game_ctx.threat_level() >= value
-
-		"not_triggered_this_turn_for_card":
-			var key: String = cond.get("key", "")
-			var full_key: String = card.runtime_instance_id + ":" + key
-			return not game_ctx.once_per_turn_triggered.get(full_key, false)
-
-		"encountered_ice_str_lte":
-			var threshold: int = cond.get("threshold", 0)
-			return encounter.effective_ice_strength() <= threshold
-
-		"host_is_non_barrier":
-			# True when the encountered ice has no "barrier" subtype.
-			if encounter.ice_card == null or encounter.ice_card.card_record == null:
-				return false
-			var hsub: Array = encounter.ice_card.card_record.subtypes.duplicate()
-			for hes in encounter.ice_card.extra_subtypes:
-				if not hsub.has(hes):
-					hsub.append(hes)
-			return not hsub.has("barrier")
-
-		"runner_has_clicks":
-			var needed: int = cond.get("amount", 1)
-			return game_ctx.runner_clicks >= needed
-
-		"encountered_ice_is_sentry":
-			# Uprising: Afterimage — true when the encountered ice has the "sentry" subtype.
-			if encounter.ice_card == null or encounter.ice_card.card_record == null:
-				return false
-			var esub: Array = encounter.ice_card.card_record.subtypes.duplicate()
-			for ees in encounter.ice_card.extra_subtypes:
-				if not esub.has(ees):
-					esub.append(ees)
-			return esub.has("sentry")
-
-		"run_modifier_false":
-			# True when a run_modifiers key is absent or false (i.e. the ability hasn't been used this run).
-			var key: String = cond.get("key", "")
-			return not game_ctx.run_modifiers.get(key, false)
-
-		"and":
-			var conditions: Array = cond.get("conditions", []) as Array
-			for c in conditions:
-				if not _eval_encounter_mode_condition({"condition": c as Dictionary}, encounter, game_ctx, card):
-					return false
-			return true
-
-	# Unknown condition type — assume true (fail safe)
-	return true
-
-
-## Returns true when the runner can currently afford the cost of an encounter mode.
-func _can_afford_encounter_mode(mode: Dictionary, game_ctx: GameContext, card: InstalledCard) -> bool:
-	var credit_cost: int = mode.get("cost_credits", 0)
-	var click_cost:  int = mode.get("cost_clicks", 0)
-	var counter_type: String = (mode.get("cost_counter", {}) as Dictionary).get("type", "")
-	var counter_amt:  int    = (mode.get("cost_counter", {}) as Dictionary).get("amount", 0)
-
-	# physarum_entangler: cost = 1cr per unbroken sub — compute dynamically
-	for _cam_eff in (mode.get("effects", []) as Array):
-		if (_cam_eff as Dictionary).get("type", "") == "physarum_bypass_host_ice":
-			var penc: EncounterState = game_ctx.get_meta("_current_encounter") as EncounterState \
-				if game_ctx.has_meta("_current_encounter") else null
-			if penc != null:
-				credit_cost += penc.unbroken_indices().size()
-
-	if credit_cost > 0 and game_ctx.runner_available_credits() < credit_cost:
-		return false
-	if click_cost > 0 and game_ctx.runner_clicks < click_cost:
-		return false
-
-	# Uprising: Afterimage — bypass paid with stealth credits only.
-	var stealth_cost: int = mode.get("cost_stealth_credits", 0)
-	if stealth_cost > 0 and game_ctx.runner_stealth_credits() < stealth_cost:
-		return false
-
-	if counter_type != "" and counter_amt > 0 and card.get_counter(counter_type) < counter_amt:
-		return false
-	return true
 
 
 # ── Encounter button cost-label helpers ──────────────────────────────────────
