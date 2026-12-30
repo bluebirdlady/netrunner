@@ -370,7 +370,7 @@ func _runner_discard_to_hand_limit() -> void:
 	if limit < 0:
 		ctx.send_log("%s is flatlined! (maximum hand size %d at the start of the discard step)" % [
 			ctx.runner_name(), limit])
-		_end_game("corp", "%s was flatlined (maximum hand size below 0)" % ctx.runner_name())
+		_end_game("corp", "%s was flatlined (maximum hand size below 0)" % ctx.runner_name(), "flatline_hand_size")
 		return
 	var discarded_records: Array = []
 	while ctx.runner_hand.size() > limit and not ctx.game_over:
@@ -2453,8 +2453,8 @@ func _check_win_conditions() -> void:
 	if not ctx.simulation_mode: emit_signal("game_over", ctx.winner, reason)
 
 
-func _end_game(winner: String, reason: String) -> void:
-	ctx.end_game(winner, reason)
+func _end_game(winner: String, reason: String, category: String = "other") -> void:
+	ctx.end_game(winner, reason, category)
 	_check_win_conditions()
 
 

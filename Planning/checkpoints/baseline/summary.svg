@@ -1,0 +1,79 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 338' width='960' height='338' font-family='system-ui, -apple-system, Segoe UI, sans-serif'>
+<rect width='960' height='338' fill='#ffffff'/>
+<text x='20' y='28' font-size='16' font-weight='600' fill='#191919'>Baseline checkpoint, 2026-12-29 (seeds 100000+, best_weights.json)</text>
+<text x='250' y='60' font-size='12' font-weight='600' fill='#191919'>Corp win rate (95% interval)</text>
+<text x='540' y='60' font-size='12' font-weight='600' fill='#191919'>How games ended</text>
+<rect x='540' y='70' width='10' height='10' rx='2' fill='#257de0'/>
+<text x='554' y='79' font-size='10.5' fill='#666666'>Runner scored out</text>
+<rect x='668.0' y='70' width='10' height='10' rx='2' fill='#f47230'/>
+<text x='682.0' y='79' font-size='10.5' fill='#666666'>Corp scored out</text>
+<rect x='540' y='86' width='10' height='10' rx='2' fill='#00b894'/>
+<text x='554' y='95' font-size='10.5' fill='#666666'>Corp drew from empty R&amp;D</text>
+<rect x='710.0' y='86' width='10' height='10' rx='2' fill='#f2a600'/>
+<text x='724.0' y='95' font-size='10.5' fill='#666666'>Damage flatline</text>
+<line x1='250.0' y1='120' x2='250.0' y2='298' stroke='#e5e5e5' stroke-width='1'/>
+<text x='250.0' y='314' font-size='10.5' fill='#666666' text-anchor='middle'>0%</text>
+<line x1='312.5' y1='120' x2='312.5' y2='298' stroke='#e5e5e5' stroke-width='1'/>
+<text x='312.5' y='314' font-size='10.5' fill='#666666' text-anchor='middle'>25%</text>
+<line x1='375.0' y1='120' x2='375.0' y2='298' stroke='#b3b3b3' stroke-dasharray='3 3' stroke-width='1'/>
+<text x='375.0' y='314' font-size='10.5' fill='#666666' text-anchor='middle'>50%</text>
+<line x1='437.5' y1='120' x2='437.5' y2='298' stroke='#e5e5e5' stroke-width='1'/>
+<text x='437.5' y='314' font-size='10.5' fill='#666666' text-anchor='middle'>75%</text>
+<line x1='500.0' y1='120' x2='500.0' y2='298' stroke='#e5e5e5' stroke-width='1'/>
+<text x='500.0' y='314' font-size='10.5' fill='#666666' text-anchor='middle'>100%</text>
+<text x='238' y='149.0' font-size='12' fill='#191919' text-anchor='end'>HB Midnight Glacier vs Lat</text>
+<line x1='255.15364909115763' y1='145.0' x2='290.5433584271925' y2='145.0' stroke='#257de0' stroke-width='2' stroke-linecap='round'/>
+<circle cx='265.0' cy='145.0' r='5' fill='#257de0' stroke='#ffffff' stroke-width='2'/>
+<text x='265.0' y='136.0' font-size='10.5' fill='#666666' text-anchor='middle'>6%</text>
+<rect x='540.0' y='136.0' width='35.2' height='18' rx='2' fill='#257de0'><title>Runner scored out: 6 of 50</title></rect>
+<text x='557.6' y='149.0' font-size='10.5' fill='#ffffff' text-anchor='middle'>6</text>
+<rect x='577.2' y='136.0' width='252.2' height='18' rx='2' fill='#00b894'><title>Corp drew from empty R&amp;D: 41 of 50</title></rect>
+<text x='703.3' y='149.0' font-size='10.5' fill='#191919' text-anchor='middle'>41</text>
+<rect x='831.4' y='136.0' width='18.6' height='18' rx='2' fill='#f2a600'><title>Damage flatline: 3 of 50</title></rect>
+<text x='858' y='149.0' font-size='10.5' fill='#666666'>20.1 turns</text>
+<text x='238' y='183.0' font-size='12' fill='#191919' text-anchor='end'>NBN Reality Plus Tags vs Zahya</text>
+<line x1='365.4529727568984' y1='179.0' x2='430.97952553438563' y2='179.0' stroke='#257de0' stroke-width='2' stroke-linecap='round'/>
+<circle cx='400.0' cy='179.0' r='5' fill='#257de0' stroke='#ffffff' stroke-width='2'/>
+<text x='400.0' y='170.0' font-size='10.5' fill='#666666' text-anchor='middle'>60%</text>
+<rect x='540.0' y='170.0' width='84.8' height='18' rx='2' fill='#257de0'><title>Runner scored out: 14 of 50</title></rect>
+<text x='582.4' y='183.0' font-size='10.5' fill='#ffffff' text-anchor='middle'>14</text>
+<rect x='626.8' y='170.0' width='159.2' height='18' rx='2' fill='#f47230'><title>Corp scored out: 26 of 50</title></rect>
+<text x='706.4' y='183.0' font-size='10.5' fill='#191919' text-anchor='middle'>26</text>
+<rect x='788.0' y='170.0' width='35.2' height='18' rx='2' fill='#00b894'><title>Corp drew from empty R&amp;D: 6 of 50</title></rect>
+<text x='805.6' y='183.0' font-size='10.5' fill='#191919' text-anchor='middle'>6</text>
+<rect x='825.2' y='170.0' width='24.8' height='18' rx='2' fill='#f2a600'><title>Damage flatline: 4 of 50</title></rect>
+<text x='837.6' y='183.0' font-size='10.5' fill='#191919' text-anchor='middle'>4</text>
+<text x='858' y='183.0' font-size='10.5' fill='#666666'>14.8 turns</text>
+<text x='238' y='217.0' font-size='12' fill='#191919' text-anchor='end'>Jinteki Regenesis vs Arissana</text>
+<line x1='274.42520683113446' y1='213.0' x2='326.9907986367565' y2='213.0' stroke='#257de0' stroke-width='2' stroke-linecap='round'/>
+<circle cx='295.0' cy='213.0' r='5' fill='#257de0' stroke='#ffffff' stroke-width='2'/>
+<text x='295.0' y='204.0' font-size='10.5' fill='#666666' text-anchor='middle'>18%</text>
+<rect x='540.0' y='204.0' width='239.8' height='18' rx='2' fill='#257de0'><title>Runner scored out: 39 of 50</title></rect>
+<text x='659.9' y='217.0' font-size='10.5' fill='#ffffff' text-anchor='middle'>39</text>
+<rect x='781.8' y='204.0' width='16.6' height='18' rx='2' fill='#f47230'><title>Corp scored out: 3 of 50</title></rect>
+<rect x='800.4' y='204.0' width='10.4' height='18' rx='2' fill='#00b894'><title>Corp drew from empty R&amp;D: 2 of 50</title></rect>
+<rect x='812.8' y='204.0' width='37.2' height='18' rx='2' fill='#f2a600'><title>Damage flatline: 6 of 50</title></rect>
+<text x='831.4' y='217.0' font-size='10.5' fill='#191919' text-anchor='middle'>6</text>
+<text x='858' y='217.0' font-size='10.5' fill='#666666'>10.4 turns</text>
+<text x='238' y='251.0' font-size='12' fill='#191919' text-anchor='end'>Weyland Built To Last vs Tao</text>
+<line x1='297.7584727240234' y1='247.0' x2='359.3765306934085' y2='247.0' stroke='#257de0' stroke-width='2' stroke-linecap='round'/>
+<circle cx='325.0' cy='247.0' r='5' fill='#257de0' stroke='#ffffff' stroke-width='2'/>
+<text x='325.0' y='238.0' font-size='10.5' fill='#666666' text-anchor='middle'>30%</text>
+<rect x='540.0' y='238.0' width='215.0' height='18' rx='2' fill='#257de0'><title>Runner scored out: 35 of 50</title></rect>
+<text x='647.5' y='251.0' font-size='10.5' fill='#ffffff' text-anchor='middle'>35</text>
+<rect x='757.0' y='238.0' width='10.4' height='18' rx='2' fill='#f47230'><title>Corp scored out: 2 of 50</title></rect>
+<rect x='769.4' y='238.0' width='80.6' height='18' rx='2' fill='#f2a600'><title>Damage flatline: 13 of 50</title></rect>
+<text x='809.7' y='251.0' font-size='10.5' fill='#191919' text-anchor='middle'>13</text>
+<text x='858' y='251.0' font-size='10.5' fill='#666666'>12.0 turns</text>
+<text x='238' y='285.0' font-size='12' fill='#191919' text-anchor='end'>Ob Weyland Fast Advance vs Loup</text>
+<line x1='270.8433034052192' y1='281.0' x2='321.28620240441495' y2='281.0' stroke='#257de0' stroke-width='2' stroke-linecap='round'/>
+<circle cx='290.0' cy='281.0' r='5' fill='#257de0' stroke='#ffffff' stroke-width='2'/>
+<text x='290.0' y='272.0' font-size='10.5' fill='#666666' text-anchor='middle'>16%</text>
+<rect x='540.0' y='272.0' width='246.0' height='18' rx='2' fill='#257de0'><title>Runner scored out: 40 of 50</title></rect>
+<text x='663.0' y='285.0' font-size='10.5' fill='#ffffff' text-anchor='middle'>40</text>
+<rect x='788.0' y='272.0' width='47.6' height='18' rx='2' fill='#f47230'><title>Corp scored out: 8 of 50</title></rect>
+<text x='811.8' y='285.0' font-size='10.5' fill='#191919' text-anchor='middle'>8</text>
+<rect x='837.6' y='272.0' width='12.4' height='18' rx='2' fill='#00b894'><title>Corp drew from empty R&amp;D: 2 of 50</title></rect>
+<text x='858' y='285.0' font-size='10.5' fill='#666666'>13.9 turns</text>
+<text x='20' y='328' font-size='10.5' fill='#666666'>250 games; 50 per matchup. Counts inside bars; mean game length at right.</text>
+</svg>

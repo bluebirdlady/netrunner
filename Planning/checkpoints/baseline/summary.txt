@@ -1,0 +1,8 @@
+250 games, 1 script errors
+matchup                                        n  corp%        95% CI  turns  end reasons
+HB Midnight Glacier vs Lat                    50     6%     2- 16%   20.1  Runner scored out 6, Corp drew from empty R&D 41, Damage flatline 3
+NBN Reality Plus Tags vs Zahya                50    60%    46- 72%   14.8  Runner scored out 14, Corp scored out 26, Corp drew from empty R&D 6, Damage flatline 4
+Jinteki Regenesis vs Arissana                 50    18%    10- 31%   10.4  Runner scored out 39, Corp scored out 3, Corp drew from empty R&D 2, Damage flatline 6
+Weyland Built To Last vs Tao                  50    30%    19- 44%   12.0  Runner scored out 35, Corp scored out 2, Damage flatline 13
+Ob Weyland Fast Advance vs Loup               50    16%     8- 29%   13.9  Runner scored out 40, Corp scored out 8, Corp drew from empty R&D 2
+all matchups                                 250    26%    21- 32%   14.2

@@ -323,6 +323,31 @@ come up, and it can still appear until 3.1 is done.
   `best_corp_weights.json`. Record it in `Planning/audit_fix_log.md`. Every later checkpoint
   reuses these seeds.
 
+**Result (2026-12-29):** done.
+- **Engine:** `GameContext.end_game()` takes a category, stored in `win_category`:
+  agenda_points, decked, flatline_damage, flatline_hand_size, assassination,
+  card_win_condition, simultaneous_win, or other. Every ending passes one.
+- **Self-play:** every game prints a `RESULT {json}` line with seed, matchup, winner, end
+  category, turns, actions and both scores. It leaves out the free-text reason, because the
+  current tuner counts the word "flatlined" in the output. The existing batch summary the tuner
+  parses is unchanged.
+- **`tuner/selfplay_report.py`** (standard library only):
+  - `run` plays seeded games over every tuner matchup in parallel chunks.
+  - `report` writes `results.csv`, `summary.txt` and `summary.svg`. The chart has the Corp win
+    rate per matchup with 95% Wilson intervals, and the end reasons as stacked bars.
+  - `--compare` pairs a checkpoint with an earlier one by seed.
+- **Baseline:** 250 games (seeds 100000 + 1000k + i), recorded in
+  [audit_fix_log.md](audit_fix_log.md) with files under `Planning/checkpoints/baseline/`.
+  - Corp win rate 26% (21–32%).
+  - The Corp decked itself in 51 games, 41 of the 50 HB games.
+  - 1 script error, the Big Deal crash from step 3.1.
+- **Weights:** both "best" files hold Corp weights, and no Runner weights file exists. The
+  baseline uses `best_weights.json`; see the log.
+- **Tests:** RulesTest 29 covers each end category, and test 16 also checks the hand-size one.
+  Suite: 301 passed, 0 failed, 4 known failures.
+- **Git:** checkpoint logs (`Planning/checkpoints/*/logs/`) are ignored. The rest of the
+  hygiene list is step 2.5.
+
 ### 2.5 Hygiene that affects daily work
 
 - `.gitignore`: `selfplay*.log`, `test_out.txt`, `test_err.txt`, `tuner/_current_weights*.json`,
@@ -611,7 +636,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 2.1 | G11 seeded RNG | done |
 | 2.2 | G12 instance ids | done |
 | 2.3 | G10 clone completeness | done |
-| 2.4 | Self-play report + baseline | |
+| 2.4 | Self-play report + baseline | done |
 | 2.5 | Hygiene | |
 | 3.1 | G1 Big Deal / Regenesis | |
 | 3.2 | G2 identity keys | |

@@ -30,6 +30,7 @@ extends Control
 #  26. clone_for_sim copies every GameContext variable not in CLONE_SKIP (plan step 2.3)
 #  27. Card references in a clone point at the clone's cards; real-game metas stay behind
 #  28. InstalledCard.clone copies every variable (installed_turn, is_facedown, metas)
+#  29. Every way a game ends records a machine-readable win_category (plan step 2.4)
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -87,6 +88,7 @@ func _on_run_pressed() -> void:
 	_test_clone_copies_every_field()
 	_test_clone_remaps_card_references()
 	_test_installed_card_clone_complete()
+	await _test_win_categories()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -343,6 +345,7 @@ func _test_hand_size_flatline_at_discard_step() -> void:
 	_expect_eq("runner_credits (actions ran first)", ctx.runner_credits, 4)
 	_expect_eq("winner", ctx.winner, "corp")
 	_expect_eq("win_reason mentions hand size", "hand size" in ctx.win_reason, true)
+	_expect_eq("win_category", ctx.win_category, "flatline_hand_size")
 	_expect_eq("game_over signals", signals, ["corp"])
 	_log("")
 
@@ -603,6 +606,43 @@ func _test_installed_card_clone_complete() -> void:
 			differ.append(prop["name"])
 	_expect_eq("variables that differ", differ, [])
 	_expect_eq("meta copied", c.get_meta("is_assassination_agenda", false), true)
+	_log("")
+
+
+func _test_win_categories() -> void:
+	_log("[b]Test 29[/b] — win_category for each kind of ending")
+	var ctx := _make_ctx()
+	ctx.runner_score_area.append(_agenda("runner_7", 7))
+	ctx.check_win()
+	_expect_eq("Runner scores out", ctx.win_category, "agenda_points")
+
+	ctx = _make_ctx()
+	ctx.corp_score_area.append(_agenda("corp_7", 7))
+	ctx.runner_score_area.append(_agenda("runner_7", 7))
+	ctx.check_win()
+	_expect_eq("both reach 7", ctx.win_category, "simultaneous_win")
+
+	ctx = _make_ctx()
+	ctx.corp_deck.clear()
+	ctx.draw_cards("corp", 1)
+	_expect_eq("Corp draws from empty R&D", ctx.win_category, "decked")
+
+	ctx = _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	ctx.runner_hand.clear()
+	await tm.interpreter.execute_trigger({"effects": [{"type": "deal_damage",
+		"params": {"amount": 1, "damage_type": "net"}}]}, ctx)
+	_expect_eq("damage flatline", ctx.win_category, "flatline_damage")
+
+	ctx = _make_ctx()
+	tm = TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "win_game",
+		"params": {"winner": "corp"}}]}, ctx)
+	_expect_eq("card win condition", ctx.win_category, "card_win_condition")
+
+	ctx = _make_ctx()
+	ctx.end_game("corp", "test")
+	_expect_eq("default", ctx.win_category, "other")
 	_log("")
 
 

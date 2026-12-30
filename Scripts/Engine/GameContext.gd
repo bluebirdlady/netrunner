@@ -443,6 +443,10 @@ var active_player:   String = "corp"
 var game_over:       bool   = false
 var winner:          String = ""   # "corp", "runner" or "draw"
 var win_reason:      String = ""   # why the game ended; set by end_game()
+# Machine-readable kind of ending, for self-play reports (plan step 2.4): one of
+# agenda_points, decked, flatline_damage, flatline_hand_size, assassination,
+# card_win_condition, simultaneous_win, other.
+var win_category:    String = ""
 # Set to true on contexts produced by clone_for_sim().
 # Used by TurnManager and GameContext to suppress UI signals and frame waits.
 var simulation_mode: bool   = false
@@ -1097,24 +1101,25 @@ func check_win() -> bool:
 	var runner_points_win: bool = runner_pts >= agenda_points_to_win
 	var runner_wins: bool      = runner_points_win or runner_assassination_agendas >= 3
 	if corp_wins and runner_wins:
-		end_game("draw", "Both players reached a winning score at once (Corp %d, Runner %d)" % [corp_pts, runner_pts])
+		end_game("draw", "Both players reached a winning score at once (Corp %d, Runner %d)" % [corp_pts, runner_pts], "simultaneous_win")
 	elif corp_wins:
-		end_game("corp", "%s scored %d agenda points" % [corp_name(), corp_pts])
+		end_game("corp", "%s scored %d agenda points" % [corp_name(), corp_pts], "agenda_points")
 	elif runner_points_win:
-		end_game("runner", "%s scored %d agenda points" % [runner_name(), runner_pts])
+		end_game("runner", "%s scored %d agenda points" % [runner_name(), runner_pts], "agenda_points")
 	elif runner_wins:
-		end_game("runner", "%s assembled 3 assassination agendas" % runner_name())
+		end_game("runner", "%s assembled 3 assassination agendas" % runner_name(), "assassination")
 	return game_over
 
 
 # Ends the game. winner is "corp", "runner" or "draw". The first ending stands:
 # a later call does nothing, so a check after the game ended cannot overwrite it.
-func end_game(who: String, reason: String) -> void:
+func end_game(who: String, reason: String, category: String = "other") -> void:
 	if game_over:
 		return
-	game_over  = true
-	winner     = who
-	win_reason = reason
+	game_over    = true
+	winner       = who
+	win_reason   = reason
+	win_category = category
 
 
 # ── Drawing (rule 1.7.2c) ─────────────────────────────────────────────────────
@@ -1134,7 +1139,7 @@ func draw_cards(side: String, amount: int) -> Array:
 		if deck.is_empty():
 			if side == "corp":
 				send_log("%s must draw from an empty R&D — %s loses!" % [corp_name(), corp_name()])
-				end_game("runner", "%s had to draw from an empty R&D" % corp_name())
+				end_game("runner", "%s had to draw from an empty R&D" % corp_name(), "decked")
 			else:
 				send_log("%s's stack is empty — cannot draw." % runner_name())
 			break

@@ -87,6 +87,9 @@ var _seed_base:     int   = -1         # --seed / --seed-base; -1 = pick one at 
 var _game_seed:     int   = 0          # seed of the game being played
 var _batch_index:   int   = 0
 var _batch_results: Array = []   # Array of {winner, reason, turns, actions}
+var _corp_label:    String = ""   # --corp-opponent id, else the identity id (for RESULT lines)
+var _runner_label:  String = ""
+var _weights_path:  String = ""
 
 # Current-game result captured by the game_over signal
 var _game_result: Dictionary = {}
@@ -127,10 +130,12 @@ func _ready() -> void:
 			"--corp-opponent":
 				if i + 1 < args.size():
 					_load_campaign_opponent(args[i + 1] as String, "corp")
+					_corp_label = args[i + 1] as String
 					i += 1
 			"--runner-opponent":
 				if i + 1 < args.size():
 					_load_campaign_opponent(args[i + 1] as String, "runner")
+					_runner_label = args[i + 1] as String
 					i += 1
 			"--corp-identity":
 				if i + 1 < args.size():
@@ -151,6 +156,7 @@ func _ready() -> void:
 			"--weights":
 				if i + 1 < args.size():
 					_load_weights(args[i + 1] as String)
+					_weights_path = args[i + 1] as String
 					i += 1
 			"--seed", "--seed-base":
 				if i + 1 < args.size():
@@ -415,6 +421,28 @@ func _run_game_with_registry(ab: AbilityRegistry) -> void:
 			"seed":   _game_seed,
 			"actions": _action_count,
 		}
+		_game_result["end"] = "turn_limit"
+	_print_result_line()
+
+
+# One machine-readable line per game (plan step 2.4), read by
+# tuner/selfplay_report.py. The free-text reason is left out on purpose: the
+# tuner counts the word "flatlined" in the output, and the batch line already
+# carries the reason once.
+func _print_result_line() -> void:
+	var r: Dictionary = _game_result
+	print("RESULT " + JSON.stringify({
+		"seed":          r.get("seed", _game_seed),
+		"corp":          _corp_label if _corp_label != "" else _corp_identity_id,
+		"runner":        _runner_label if _runner_label != "" else _runner_identity_id,
+		"weights":       _weights_path,
+		"winner":        r.get("winner", "?"),
+		"end":           r.get("end", "unknown"),
+		"turns":         r.get("turns", 0),
+		"actions":       r.get("actions", 0),
+		"corp_points":   _ctx.corp_agenda_points(),
+		"runner_points": _ctx.runner_agenda_points(),
+	}))
 
 
 # ── Logging wiring ────────────────────────────────────────────────────────────
@@ -452,6 +480,7 @@ func _wire_logging(tm: TurnManager) -> void:
 		_game_result = {
 			"winner":  winner,
 			"reason":  reason,
+			"end":     _ctx.win_category,
 			"turns":   _turn_count,
 			"seed":    _game_seed,
 			"actions": _action_count,

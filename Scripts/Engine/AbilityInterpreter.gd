@@ -6801,7 +6801,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# Immediately end the game with the specified winner.
 			# Used by Superdeep Borehole when all bad-publicity counters are removed.
 			var wg_winner: String = params.get("winner", "corp")
-			ctx.end_game(wg_winner, params.get("reason", "%s met a card's win condition" % ctx.player_name(wg_winner)))
+			ctx.end_game(wg_winner, params.get("reason", "%s met a card's win condition" % ctx.player_name(wg_winner)), "card_win_condition")
 
 		# ── Parhelion: Nightmare Archive ──────────────────────────────────────────
 
@@ -17196,7 +17196,7 @@ func _deal_damage(damage_type: String, amount: int, ctx: GameContext) -> Array:
 	for i in range(amount):
 		if ctx.runner_hand.is_empty():
 			ctx.send_log("%s is flatlined! (no cards remaining in grip)" % ctx.runner_name())
-			ctx.end_game("corp", "%s was flatlined by damage" % ctx.runner_name())
+			ctx.end_game("corp", "%s was flatlined by damage" % ctx.runner_name(), "flatline_damage")
 			break
 		var idx: int = ctx.rng.randi() % ctx.runner_hand.size()
 		var entry: Dictionary = ctx.runner_hand[idx] as Dictionary
