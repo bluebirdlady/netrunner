@@ -38,6 +38,11 @@ extends Control
 #  34. Backroom Machinations adds itself as a 1-point agenda: not a score (1.17.3f)
 #  35. Tree Line's counters score an agenda through score_if_able; counters return (1.17.5)
 #  36. Flood the Market scores through score_if_able and respects Digital Rights Management
+#  37. Every abilities.json key matches a card id or a flip face (plan step 3.2)
+#  38. Tāo Salonga swaps ice when an agenda is scored or stolen, not on a successful run
+#  39. Loup: first breach trash each turn gives 1 credit and 1 card; any breach trash sets the flag
+#  40. Zahya: once per turn, 1 credit per access on HQ or R&D; Archives and empty breaches don't use it
+#  41. M.I.C. has its third subroutine, End the run
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -103,6 +108,11 @@ func _on_run_pressed() -> void:
 	await _test_backroom_machinations_adds_itself()
 	await _test_tree_line_scores_via_score_if_able()
 	await _test_flood_the_market_respects_drm()
+	_test_ability_keys_match_cards()
+	await _test_tao_swaps_on_score_or_steal()
+	await _test_loup_first_trash()
+	await _test_zahya_per_access()
+	_test_mic_has_etr()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -801,6 +811,90 @@ func _test_flood_the_market_respects_drm() -> void:
 		var label := "with DRM" if drm else "without DRM"
 		_expect_eq("%s: agenda scored" % label, ctx.corp_score_area_cards.has(card), not drm)
 		_expect_eq("%s: counters left on agenda" % label, card.get_counter("advancement"), 4 if drm else 0)
+	_log("")
+
+
+func _test_ability_keys_match_cards() -> void:
+	_log("[b]Test 37[/b] — abilities.json keys all match a card id (or a flip face)")
+	if not CardRegistry.is_loaded:
+		_log("  (skipped: card registry not loaded)")
+		return
+	_expect_eq("keys with no card", _ability_registry.ids_without_cards(), [])
+	_log("")
+
+
+# A context whose Runner identity is card_id, with its listeners registered.
+func _ctx_with_runner_identity(card_id: String) -> Dictionary:
+	var ctx := _make_ctx()
+	ctx.runner_identity = CardRegistry.get_card(card_id)
+	var tm := TurnManager.new(ctx, _ability_registry)
+	tm._register_identity_listeners("identity_runner", card_id)
+	return {"ctx": ctx, "tm": tm}
+
+
+class _StubRunnerSwapsFirstTwo extends RefCounted:
+	func choose_ice_swap(eligible_servers: Array, _ctx: GameContext) -> Variant:
+		return {"server": eligible_servers[0], "pos_a": 0, "pos_b": 1}
+
+
+func _test_tao_swaps_on_score_or_steal() -> void:
+	_log("[b]Test 38[/b] — Tāo Salonga: swap on score or steal, not on a successful run")
+	for event in ["successful_run", "corp_scores_agenda", "runner_steals_agenda"]:
+		var setup := _ctx_with_runner_identity("tao_salonga_telepresence_magician")
+		var ctx: GameContext = setup["ctx"]
+		var tm: TurnManager = setup["tm"]
+		ctx.runner_decision_maker = _StubRunnerSwapsFirstTwo.new()
+		var hq: Server = ctx.servers["hq"]
+		var ice_a := InstalledCard.make_runtime_instance(_plain_card("ice_a", "ice"), "hq", "ice", false)
+		var ice_b := InstalledCard.make_runtime_instance(_plain_card("ice_b", "ice"), "hq", "ice", false)
+		hq.ice.append(ice_a)
+		hq.ice.append(ice_b)
+		await ctx.notify_event(event, {"server_id": "rd", "agenda_id": "x", "agenda_points": 1}, tm.interpreter)
+		_expect_eq("%s: ice swapped" % event, hq.ice[0] == ice_b, event != "successful_run")
+	_log("")
+
+
+func _test_loup_first_trash() -> void:
+	_log("[b]Test 39[/b] — Loup: first breach trash each turn → +1 credit, +1 card")
+	var setup := _ctx_with_runner_identity("rene_loup_arcemont_party_animal")
+	var ctx: GameContext = setup["ctx"]
+	var tm: TurnManager = setup["tm"]
+	_fill_grip(ctx, 0)
+	ctx.runner_deck = [_plain_card("stack_1", "event"), _plain_card("stack_2", "event")]
+	for _i in range(2):
+		await ctx.notify_event("runner_trashes_during_breach", {"card_id": "x"}, tm.interpreter)
+	_expect_eq("credits (once)", ctx.runner_credits, 6)
+	_expect_eq("cards drawn (once)", ctx.runner_hand.size(), 1)
+
+	var plain := _make_ctx()
+	await plain.notify_event("runner_trashes_during_breach", {"card_id": "x"}, tm.interpreter)
+	_expect_eq("flag set without Loup", plain.runner_trashed_during_breach_this_turn, true)
+	_log("")
+
+
+func _test_zahya_per_access() -> void:
+	_log("[b]Test 40[/b] — Zahya: once per turn, 1 credit per access on HQ or R&D")
+	var setup := _ctx_with_runner_identity("zahya_sadeghi_versatile_smuggler")
+	var ctx: GameContext = setup["ctx"]
+	var tm: TurnManager = setup["tm"]
+	await ctx.notify_event("breach_complete", {"server_id": "archives", "access_count": 4}, tm.interpreter)
+	_expect_eq("Archives: nothing", ctx.runner_credits, 5)
+	await ctx.notify_event("breach_complete", {"server_id": "hq", "access_count": 0}, tm.interpreter)
+	_expect_eq("no accesses: nothing", ctx.runner_credits, 5)
+	await ctx.notify_event("breach_complete", {"server_id": "rd", "access_count": 3}, tm.interpreter)
+	_expect_eq("R&D, 3 accesses: +3", ctx.runner_credits, 8)
+	await ctx.notify_event("breach_complete", {"server_id": "hq", "access_count": 2}, tm.interpreter)
+	_expect_eq("second time this turn: nothing", ctx.runner_credits, 8)
+	_log("")
+
+
+func _test_mic_has_etr() -> void:
+	_log("[b]Test 41[/b] — M.I.C. subroutines")
+	var subs: Array = _ability_registry.get_subroutines("m_i_c")
+	_expect_eq("3 subroutines", subs.size(), 3)
+	var last_types: Array = ((subs[2] as Dictionary).get("effects", []) as Array).map(
+		func(e: Dictionary) -> String: return e.get("type", ""))
+	_expect_eq("third ends the run", last_types, ["end_run"])
 	_log("")
 
 

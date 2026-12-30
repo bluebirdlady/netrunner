@@ -3576,17 +3576,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					amount, counter_type, new_card.display_name()
 				])
 
-		"gain_credits_first_trash_this_turn":
-			# Loup: the first time each turn you trash during a breach, gain 2cr.
-			if ctx.runner_trashed_during_breach_this_turn:
-				return   # already fired this turn
-			ctx.runner_trashed_during_breach_this_turn = true
-			var amount: int = int(params.get("amount", 2))
-			ctx.runner_credits += amount
-			ctx.send_log("Loup: %s gains %d cr (first trash this turn)." % [ctx.runner_name(), amount])
-
 		"may_swap_two_ice":
-			# Tāo: after a successful run, may swap two ice on any single server.
+			# Tāo Salonga: whenever an agenda is scored or stolen, may swap 2 installed
+			# pieces of ice. Engine limit: both pieces on one server.
 			if ctx.runner_decision_maker == null:
 				return
 
@@ -3628,39 +3620,6 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ice_b.display_name(), pos_b,
 				s.display_name()
 			])
-			# Anoetic Void: Corp may pay 2cr + trash 2 from HQ to end the breach.
-			var breach_server: String = ctx.current_event_data.get("server_id", "")
-			var av_iid: String        = ctx.current_event_data.get("card_instance_id", "")
-			var av_card := ctx.get_installed_card_by_instance_id(av_iid)
-			if av_card == null or av_card.server_id != breach_server or not av_card.is_rezzed:
-				return
-			var cost_cr: int    = int(params.get("cost_credits", 2))
-			var cost_trash: int = int(params.get("cost_trash_hq", 2))
-			if ctx.corp_credits < cost_cr or ctx.corp_hand.size() < cost_trash:
-				return
-			# Ask Corp decision maker
-			var use_it := false
-			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_use_anoetic_void"):
-				use_it = await ctx.corp_decision_maker.choose_use_anoetic_void(ctx)
-			else:
-				# AI default: use it when ahead on points or runner has few cards
-				use_it = ctx.corp_credits >= cost_cr + 2
-			if not use_it:
-				return
-			# Pay costs
-			ctx.corp_credits -= cost_cr
-			for i in range(cost_trash):
-				if ctx.corp_hand.is_empty():
-					break
-				var discarded: Dictionary = ctx.corp_hand.pop_back() as Dictionary
-				var record: CardRecord    = discarded.get("card_record", null) as CardRecord
-				if record:
-					ctx.corp_discard.append(record)
-					ctx.corp_discard_facedown[record.title] = true
-					ctx.send_log("Anoetic Void: Corp trashes %s from HQ." % record.title)
-			# Cancel the breach
-			ctx.run_modifiers["breach_cancelled"] = true
-			ctx.send_log("Anoetic Void: %s pays %d cr and trashes %d — breach ended." % [ctx.corp_name(), cost_cr, cost_trash])
 
 		# ── Pennyshaver / Red Team: counter effects gated on central server ───
 
@@ -4249,16 +4208,23 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		# ── Zahya: gain 1cr per access beyond the first in HQ/Archives ────────
 
-		"gain_credits_per_access_beyond_first":
+		"gain_credits_per_access":
+			# Zahya Sadeghi: once per turn, when a run on HQ or R&D ends, may gain 1cr per
+			# card accessed during that run. Fires at breach_complete with the breach's
+			# access count. Once per turn is tracked here, after the server and access
+			# checks, so an Archives run or an empty breach doesn't use it up. Free
+			# credits have no downside, so the Runner always takes them.
 			var allowed_servers: Array = params.get("servers", []) as Array
 			var breach_server_id: String = ctx.current_event_data.get("server_id", "")
 			if not allowed_servers.is_empty() and breach_server_id not in allowed_servers:
 				return
 			var total_accessed: int = ctx.current_event_data.get("access_count", 0)
-			var zahya_bonus: int = max(0, total_accessed - 1)
-			if zahya_bonus > 0:
-				ctx.runner_credits += zahya_bonus
-				ctx.send_log("Zahya: gains %d cr (%d accesses)." % [zahya_bonus, total_accessed])
+			if total_accessed <= 0 or ctx.once_per_turn_triggered.get("identity_runner:zahya_per_access", false):
+				return
+			ctx.once_per_turn_triggered["identity_runner:zahya_per_access"] = true
+			ctx.runner_credits += total_accessed
+			ctx.send_log("Zahya: %s gains %d cr (%d card(s) accessed)." % [
+				ctx.runner_name(), total_accessed, total_accessed])
 
 		# ── Nanomanagement / otto_campaign extras: grant clicks ───────────────
 

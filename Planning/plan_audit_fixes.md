@@ -489,6 +489,58 @@ checked by a web-fetch agent) changed the shape of this step: only some of these
 - Make `AbilityRegistry` warn at load time about any key that matches no card id.
 - **Tests:** each identity's ability fires in a scripted scenario.
 
+**Result (2026-12-30):** done.
+- **Check first.** I compared every key with the full NetrunnerDB card cache (2,054 cards)
+  rather than the set CSVs, which only cover newer sets. Eleven keys matched no card. Four are
+  flip faces (`flip_to` targets the engine assigns itself), and seven were wrong:
+
+  | Old key | Card id | Card |
+  |---|---|---|
+  | `tao_salonga` | `tao_salonga_telepresence_magician` | Tāo Salonga (Runner identity) |
+  | `rene_loup_arcemont` | `rene_loup_arcemont_party_animal` | René "Loup" Arcemont (Runner identity) |
+  | `zahya_sadeghi_versatile_contractor` | `zahya_sadeghi_versatile_smuggler` | Zahya Sadeghi (Runner identity) |
+  | `arissana_rocha_nahu` | `arissana_rocha_nahu_street_artist` | Arissana Rocha Nahu (Runner identity) |
+  | `hiram_0mission_svensson` | `hiram_0mission_svensson_shadow_of_the_past` | Hiram "0mission" Svensson (Runner identity) |
+  | `mercury` | `mercury_chrome_libertador` | Mercury (Runner identity) |
+  | `mic` | `m_i_c` | M.I.C. (ice) |
+
+  Arissana, Hiram, Mercury and M.I.C. weren't in the audit. Arissana is the Runner in the
+  Jinteki tuner matchup.
+- **Definitions corrected against the card text.**
+  - Tāo triggered on every successful run. It now triggers when an agenda is scored or stolen.
+  - Loup gained 2 credits. He now gains 1 credit and draws 1 card, once per turn through
+    `once_per_turn_key`.
+  - Zahya paid for accesses beyond the first on HQ and Archives. She now gets 1 credit per
+    access on HQ or R&D, once per turn. The check comes after the server and access checks,
+    so an Archives run doesn't use it up.
+  - M.I.C. was missing its third subroutine, "End the run."
+- **Hard-coded checks.** The Mercury and Arissana checks in `RunStateMachine` now use the real
+  ids.
+- **Related fixes.**
+  - Loup's handler was the only thing setting `runner_trashed_during_breach_this_turn`, so
+    Active Policing and Bring Them Home could only see a breach trash against Loup.
+    `GameContext.notify_event` now sets it for every `runner_trashes_during_breach`.
+  - Removed a block of Anoetic Void code pasted into Tāo's swap effect. Anoetic Void has its own
+    working handler.
+  - Removed Loup's old `gain_credits_first_trash_this_turn` effect, which nothing uses now.
+- **Load-time check.** `AbilityRegistry.ids_without_cards()` lists keys with no card, skipping
+  flip faces. `load_from_file` warns about any it finds when the card registry is loaded.
+- **Limits.**
+  - Tāo's swap stays within one server (the card allows any 2 pieces of ice).
+  - The Runner AI declines every ice swap and every optional ability, so Tāo, Mercury and
+    Arissana still don't act in self-play. See step 5.4. Zahya's credits are taken without
+    asking.
+  - Zahya fires when the breach ends, standing in for the end of the run.
+- **Tests:** RulesTest 37–41: no unmatched keys, Tāo, Loup (and the flag without Loup), Zahya,
+  M.I.C. 9 checks fail on the old data and engine.
+- **Suite:** 347 passed, 0 failed, 4 known failures.
+- **Self-play:** 50 games on baseline seeds (10 per matchup), 0 script errors.
+  Same winner as the baseline in 46 of 50 (10/10 for HB vs Lat, Jinteki vs
+  Arissana and Weyland vs Tao; 8/10 for NBN vs Zahya and Ob vs Loup), and the
+  Corp win rate in every matchup is unchanged at this sample size (30% overall).
+  Tāo, Mercury and Arissana have no effect in self-play yet, because the Runner
+  AI declines every optional ability and ice swap (step 5.4).
+
 ### 3.3 Effect types with no handler (G3)
 
 - Add a load-time (and test-suite) check that every effect and condition type in
@@ -663,6 +715,16 @@ scores agendas in the logs when it can, and Corp win rate doesn't drop in any ma
 - `SimRunnerAI.gd:236-239`: the live Runner never jacks out. Add a decision at each jack-out
   point comparing the expected value of continuing (ICE ahead, credits, damage risk) with stopping.
 
+### 5.4 Optional Runner abilities (found in 3.2)
+
+- `SimRunnerAI.choose_optional_ability` and `choose_yes_no` always return false, and
+  `choose_ice_swap` always returns null. So the Runner AI never takes an optional ability:
+  Mercury's extra access, Arissana's install, Tāo's ice swap and any other "you may".
+- Decide each from the evaluator, or at least default to yes for free benefits (an extra access,
+  a free install during a run). Give Tāo's swap a simple rule, such as moving the
+  strongest unbroken ice to the most valuable server.
+- **Test:** each of the three identities acts in a scripted scenario with the AI deciding.
+
 **Phase 5 gate:** against the baseline seeds, the Runner checks unrezzed remotes, sometimes hits
 assets and traps, and its win rate is reported (a drop is expected now that it can't cheat).
 
@@ -756,7 +818,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 2.5 | Hygiene | done |
 | 3.1 | G1 Big Deal / Regenesis | done |
 | 3.1b | Remaining effects that score on their own | done |
-| 3.2 | G2 identity keys | |
+| 3.2 | G2 identity keys | done |
 | 3.3 | G3 missing handlers | |
 | 3.4 | G4 discard await | |
 | 3.5 | G9 undeclared signals | |
@@ -774,6 +836,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 5.1 | A4 hidden information | |
 | 5.2 | A8 value scale | |
 | 5.3 | A8 jack-out | |
+| 5.4 | Optional Runner abilities | |
 | 6.1 | A12 kill window | |
 | 6.2 | Fast advance | |
 | 6.3 | Strategic rez | |

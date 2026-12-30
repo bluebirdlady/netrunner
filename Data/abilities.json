@@ -2021,8 +2021,16 @@
 			]
 		}
 	},
-	"tao_salonga": {
-		"successful_run": {
+	"tao_salonga_telepresence_magician": {
+		"_note": "System Gateway Runner identity (Shaper). Whenever an agenda is scored or stolen, you may swap 2 installed pieces of ice. Engine limit: the swap is within one server (may_swap_two_ice).",
+		"corp_scores_agenda": {
+			"effects": [
+				{
+					"type": "may_swap_two_ice"
+				}
+			]
+		},
+		"runner_steals_agenda": {
 			"effects": [
 				{
 					"type": "may_swap_two_ice"
@@ -2030,13 +2038,23 @@
 			]
 		}
 	},
-	"rene_loup_arcemont": {
+	"rene_loup_arcemont_party_animal": {
+		"_note": "System Gateway Runner identity (Anarch). The first time each turn you trash a card you are accessing, gain 1[credit] and draw 1 card.",
 		"runner_trashes_during_breach": {
+			"once_per_turn_key": "loup_first_trash",
 			"effects": [
 				{
-					"type": "gain_credits_first_trash_this_turn",
+					"type": "gain_credits",
 					"params": {
-						"amount": 2
+						"subject": "runner",
+						"amount": 1
+					}
+				},
+				{
+					"type": "draw_cards",
+					"params": {
+						"subject": "runner",
+						"amount": 1
 					}
 				}
 			]
@@ -2198,15 +2216,16 @@
 			]
 		}
 	},
-	"zahya_sadeghi_versatile_contractor": {
+	"zahya_sadeghi_versatile_smuggler": {
+		"_note": "System Gateway Runner identity (Criminal). Once per turn: when a run on HQ or R&D ends, you may gain 1[credit] for each time you accessed a card during that run. Approximated at breach_complete with the breach's access count; the handler tracks once per turn itself, so Archives runs and empty breaches don't use it up.",
 		"breach_complete": {
 			"effects": [
 				{
-					"type": "gain_credits_per_access_beyond_first",
+					"type": "gain_credits_per_access",
 					"params": {
 						"servers": [
 							"hq",
-							"archives"
+							"rd"
 						]
 					}
 				}
@@ -2677,8 +2696,8 @@
 			]
 		}
 	},
-	"mic": {
-		"_note": "TAI Corp ice (Weyland). AI Barrier. Str 3. Subs: Runner loses [click] x2. Ice paid ability [trash]: Runner spends [click] or run ends.",
+	"m_i_c": {
+		"_note": "TAI Corp ice (Weyland). AI Barrier. Str 3. Subs: Runner loses [click] x2, End the run. Ice paid ability [trash]: Runner spends [click] or run ends.",
 		"ice_paid_ability": {
 			"trash_self": true,
 			"effects": [
@@ -2707,6 +2726,14 @@
 						"params": {
 							"amount": 1
 						}
+					}
+				]
+			},
+			{
+				"label": "End the run.",
+				"effects": [
+					{
+						"type": "end_run"
 					}
 				]
 			}
@@ -2868,8 +2895,8 @@
 	"front_company": {
 		"_note": "TAI Corp upgrade. While rezzed in a non-Archives server: Runner cannot run remotes unless they have already made a run this turn. When Runner runs Archives and Front Company's server has no ice: deal 2 net damage. Both effects are hardcoded in TurnManager (_validate_action) and RunStateMachine (_phase_initiation) respectively."
 	},
-	"mercury": {
-		"_note": "TAI Runner identity. When breaching HQ or R&D: if the runner broke no subroutines this run, access 1 additional card. Hardcoded in RunStateMachine._breach_server via ctx.runner_identity.id == 'mercury' + ctx.run_runner_broke_any_subroutine."
+	"mercury_chrome_libertador": {
+		"_note": "TAI Runner identity. When breaching HQ or R&D: if the runner broke no subroutines this run, access 1 additional card. Hardcoded in RunStateMachine._breach_server via ctx.runner_identity.id == 'mercury_chrome_libertador' + ctx.run_runner_broke_any_subroutine."
 	},
 	"wage_workers": {
 		"_note": "TAI Corp asset (HB, Bioroid/Clone/Industrial, 2cr, trash 4, unique). Whenever the Corp finishes taking an action, if that action type has been taken exactly 3 times this turn, Corp gains 1 click. Tracked via corp_action_type_counts in GameContext; checked after each Corp action in TurnManager.",
@@ -6146,7 +6173,7 @@
 			}
 		]
 	},
-	"hiram_0mission_svensson": {
+	"hiram_0mission_svensson_shadow_of_the_past": {
 		"runner_installs_card": {
 			"condition": {
 				"type": "installed_card_is_hardware"
@@ -8740,7 +8767,7 @@
 	"mercury_chrome_libertador": {
 		"_note": "TAI Runner identity (Criminal, Bioroid, 45/15, Link 0). Once per turn: when breaching HQ or R&D during a run, if no subroutines were broken this run, may access 1 additional card. Hardcoded in RSM _phase_breach (breach list builder) with once_per_turn_triggered guard + optional choose_optional_ability prompt. Ruling: Konjin with 0 subs does not count as breaking a subroutine. Divide and Conquer: bonus applies to either HQ or R&D, not both."
 	},
-	"arissana_rocha_nahu": {
+	"arissana_rocha_nahu_street_artist": {
 		"_note": "TAI Runner identity (Criminal, Natural, 45/15, Link 0). Once per turn → 0cr: Install 1 program from grip (paying its install cost) only during a run. At run end, trash that program if it is not a trojan (install_on_ice flag). Hardcoded in RSM _execute_paid_ability_and_rez_window (offer at top of each PAW) and _phase_end (trash check). _arissana_install_program() helper handles install+events. Ruling: cannot install after both players pass in approach PAW (window already closed)."
 	},
 	"epiphany_analytica_nations_undivided": {

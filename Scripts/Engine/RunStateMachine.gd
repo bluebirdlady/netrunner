@@ -1127,7 +1127,7 @@ func _breach_server() -> void:
 	# runner did not break any subroutines this run, may access 1 additional card.
 	# Rulings: "once per turn" spans all runs (not per-run); optional ("you may");
 	# Divide and Conquer: bonus applies to HQ or R&D, not both in the same trigger.
-	if ctx.runner_identity != null and ctx.runner_identity.id == "mercury" \
+	if ctx.runner_identity != null and ctx.runner_identity.id == "mercury_chrome_libertador" \
 			and not ctx.run_runner_broke_any_subroutine \
 			and _target_server.server_id in ["hq", "rd"] \
 			and not ctx.once_per_turn_triggered.get("mercury:bonus_access", false):
@@ -2404,7 +2404,7 @@ func _execute_paid_ability_and_rez_window(can_rez_ice: bool = false) -> void:
 	# PAW window so the runner gets first priority (active player in their turn).
 	# Ruling: Runner must act before the Corp can rez; once both pass, window closes.
 	if ctx.run_active and ctx.runner_identity != null and \
-			ctx.runner_identity.id == "arissana_rocha_nahu" and \
+			ctx.runner_identity.id == "arissana_rocha_nahu_street_artist" and \
 			not ctx.once_per_turn_triggered.get("arissana:install", false):
 		var aris_dm: Object = ctx.runner_decision_maker
 		var aris_use := false

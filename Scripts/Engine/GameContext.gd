@@ -118,7 +118,7 @@ var runner_centrals_run_this_turn: Array = []
 var runner_click_draws_this_turn: int = 0
 # Tracks which cards have already fired their "first HQ breach" bonus this turn (Docklands Pass)
 var runner_hq_breached_this_turn: bool = false
-# Tracks whether runner has already trashed during a breach this turn (Loup trigger guard)
+# Whether the Runner trashed a card during a breach this turn (set in notify_event)
 var runner_trashed_during_breach_this_turn: bool = false
 # Tracks whether the runner trashed any of their own installed cards this turn (Boi Tata discount)
 var runner_trashed_own_installed_this_turn: bool = false
@@ -936,6 +936,10 @@ func _evaluate_modifier_condition(cond: Dictionary, card: InstalledCard) -> bool
 # ── Event Dispatching Engine ──────────────────────────────────────────────────
 
 func notify_event(event_type: String, event_data: Dictionary, interpreter: AbilityInterpreter) -> void:
+	# Any trash during a breach counts for Active Policing / Bring Them Home's "stole
+	# or trashed last turn" condition. Loup's identity used to be the only setter.
+	if event_type == "runner_trashes_during_breach":
+		runner_trashed_during_breach_this_turn = true
 	if not _event_listeners.has(event_type):
 		return
 		

@@ -38,7 +38,44 @@ func load_from_file(path: String) -> bool:
 	_abilities = parsed
 	is_loaded  = true
 	print("AbilityRegistry: loaded definitions for %d cards" % _abilities.size())
+	if CardRegistry.is_loaded:
+		var orphans: Array = ids_without_cards()
+		if not orphans.is_empty():
+			push_warning("AbilityRegistry: %d definition(s) match no card id and will never load: %s" % [
+				orphans.size(), ", ".join(orphans)])
 	return true
+
+
+# Keys in abilities.json that match no card in the card pool (plan step 3.2).
+# Every lookup is by card id, so such a definition never loads. Flip faces (the
+# "flip_to" targets of flip_identity effects) are ids the engine assigns itself
+# and don't count. card_exists: Callable(id) -> bool; defaults to CardRegistry.
+func ids_without_cards(card_exists: Callable = Callable()) -> Array:
+	if not card_exists.is_valid():
+		card_exists = func(id: String) -> bool: return CardRegistry.has_card(id)
+	var flip_faces: Dictionary = {}
+	_collect_flip_targets(_abilities, flip_faces)
+	var orphans: Array = []
+	for key in _abilities.keys():
+		var id: String = key as String
+		if id.begins_with("_") or flip_faces.has(id):
+			continue
+		if not card_exists.call(id):
+			orphans.append(id)
+	orphans.sort()
+	return orphans
+
+
+func _collect_flip_targets(node: Variant, out: Dictionary) -> void:
+	if node is Dictionary:
+		var d := node as Dictionary
+		if d.has("flip_to"):
+			out[str(d["flip_to"])] = true
+		for v in d.values():
+			_collect_flip_targets(v, out)
+	elif node is Array:
+		for v in node as Array:
+			_collect_flip_targets(v, out)
 
 
 # ── Lookups ───────────────────────────────────────────────────────────────────
