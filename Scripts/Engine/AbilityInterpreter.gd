@@ -19,14 +19,21 @@ var _encounter_processor: EncounterProcessor = EncounterProcessor.new()
 
 # ── Public entry points ───────────────────────────────────────────────────────
 
-# ── Scoring (plan step 3.1) ───────────────────────────────────────────────────
-# Every Corp score goes through score_agenda(): the score action
-# (TurnManager._score_agenda) and card effects that score (Big Deal, Regenesis).
-# It adds the agenda to the score area, applies scoring side effects (Myōshu,
-# Issuaq), removes it from its server, fires its when-scored ability, registers
-# its ongoing abilities, announces corp_scores_agenda and checks for a win.
-# card: the agenda as an InstalledCard. An agenda scored from outside a server
-# (Regenesis, from Archives) is a fresh runtime instance with that server id.
+# ── Scoring (plan steps 3.1, 3.1b) ────────────────────────────────────────────
+# Three entry points, matching the Comprehensive Rules:
+# - score_if_able(): an installed agenda that may be scored now. Checks the
+#   requirement, Mitosis, Digital Rights Management, Vulnerability Audit and
+#   Azef Protocol's additional cost, then calls score_agenda(). Used by the
+#   advance action, Big Deal, Tree Line, Slash and Burn and Flood the Market.
+# - score_agenda(): the score itself, once it's allowed. Adds the agenda to the
+#   score area, applies scoring side effects (Myōshu, Issuaq), removes it from
+#   its server, fires its when-scored ability, returns its advancement counters
+#   to the bank (rule 1.17.5; the ability saw the last known count, 1.17.8),
+#   registers its ongoing abilities, announces corp_scores_agenda, checks for a win.
+# - add_to_corp_score_area(): an effect that adds a card to the score area
+#   (Regenesis, Kingmaking, Backroom Machinations, Myōshu). Rule 1.17.3e/f: that
+#   card is not scored, so no when-scored ability, no corp_scores_agenda and no
+#   "scored this turn" bookkeeping.
 # registry: defaults to the context's "ability_registry" meta.
 # Returns false if the agenda can't be scored (A Teia).
 func score_agenda(card: InstalledCard, ctx: GameContext, registry: AbilityRegistry = null) -> bool:
@@ -91,6 +98,9 @@ func score_agenda(card: InstalledCard, ctx: GameContext, registry: AbilityRegist
 		ctx.current_ability_source_card_type = ""
 		ctx.current_ability_source_card_id   = ""
 
+	# Rule 1.17.5: advancement counters on a scored agenda return to the bank.
+	card.remove_counter("advancement", card.get_counter("advancement"))
+
 	# Register ongoing event listeners for the scored agenda's ongoing abilities
 	# (e.g. Lightning Lab run_start, corp_turn_end; Basalt Spire click_action).
 	register_scored_agenda_listeners(card, ctx, registry)
@@ -105,6 +115,105 @@ func score_agenda(card: InstalledCard, ctx: GameContext, registry: AbilityRegist
 
 	ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 	return true
+
+
+# Scores an installed agenda if the rules allow it now (see the section comment).
+# Returns true if it was scored.
+func score_if_able(card: InstalledCard, ctx: GameContext, registry: AbilityRegistry = null) -> bool:
+	if card == null or card.card_record == null or not card.card_record.is_agenda():
+		return false
+	if registry == null:
+		registry = ctx.get_meta("ability_registry", null) as AbilityRegistry
+	if card.get_counter("advancement") < effective_advancement_requirement(card, ctx, registry):
+		return false
+	# Midnight Sun: Mitosis — card cannot be scored this turn if restricted.
+	if ctx.mitosis_restricted_instance_ids.has(card.runtime_instance_id):
+		ctx.send_log("[Mitosis] %s cannot be scored this turn." % card.display_name())
+		return false
+	# Digital Rights Management: agendas cannot be scored for the rest of the turn.
+	if ctx.corp_cannot_score_agendas_this_turn:
+		ctx.send_log("[Digital Rights Management] Cannot score agendas this turn.")
+		return false
+	var agenda_def: Dictionary = registry._abilities.get(card.card_id, {}) as Dictionary if registry != null else {}
+	# Vulnerability Audit: cannot be scored if it was installed this turn.
+	if agenda_def.get("cannot_score_if_installed_this_turn", false) \
+			and ctx.corp_installed_this_turn.has(card.card_record.id):
+		ctx.send_log("[%s] cannot be scored — it was installed this turn." % card.display_name())
+		return false
+	# Azef Protocol (and any future agenda with additional scoring cost):
+	# Corp must trash 1 other installed card before scoring.
+	if agenda_def.get("additional_cost_score_trash_installed", false):
+		var cost_candidates: Array = ctx.all_installed().filter(
+			func(c: InstalledCard): return c != card and c.card_record != null
+		)
+		if cost_candidates.is_empty():
+			ctx.send_log("[%s] No installed cards to trash as additional scoring cost — cannot score yet." % card.display_name())
+			return false
+		var cost_target: InstalledCard = null
+		if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_trash_from_rig"):
+			cost_target = await ctx.corp_decision_maker.choose_trash_from_rig(cost_candidates, ctx)
+		else:
+			# AI / fallback: trash the least valuable card (no rezzed ice if possible)
+			cost_target = cost_candidates[0] as InstalledCard
+			for cc in cost_candidates:
+				var cic: InstalledCard = cc as InstalledCard
+				if cic != null and not cic.is_rezzed:
+					cost_target = cic
+					break
+		if cost_target == null:
+			return false   # Corp declined to pay the cost
+		var cost_was_rezzed: bool = cost_target.is_rezzed
+		var cost_rez_cost: int = cost_target.card_record.cost if cost_target.card_record else 0
+		var cost_server_id: String = cost_target.server_id
+		var cost_server: Server = ctx.get_server(cost_target.server_id)
+		if cost_server:
+			cost_server.remove_from_root(cost_target)
+			ctx.remove_empty_remote_servers()
+		ctx.unregister_all_card_effects(cost_target.runtime_instance_id)
+		if cost_target.card_record:
+			ctx.corp_discard.append(cost_target.card_record)
+			# MS-L013: mark as facedown (Corp-side trash)
+			ctx.corp_discard_facedown[cost_target.card_record.title] = true
+			ctx.corp_cards_added_to_archives_this_turn += 1
+		ctx.send_log("[%s] %s trashes %s as additional scoring cost." % [
+			card.display_name(), ctx.corp_name(), cost_target.display_name()])
+		# MS-L003: fire Ob trigger if rezzed card was trashed as scoring cost
+		if cost_was_rezzed and not ctx.corp_is_installing:
+			await ctx.notify_event("corp_trashes_own_rezzed_card", {
+				"card_id": cost_target.card_id,
+				"rez_cost": cost_rez_cost,
+				"server_id": cost_server_id
+			}, self)
+	return await score_agenda(card, ctx, registry)
+
+
+# Adds a card to the Corp's score area without scoring it (rule 1.17.3e/f).
+# record: the card. card: its InstalledCard if it is installed or already has one,
+# else null and a fresh instance is made. converted: true for a card added "as an
+# agenda" (an operation): rule 10.1.3 leaves it no abilities, so none are registered.
+# points: for converted cards, the agenda points it is worth.
+func add_to_corp_score_area(record: CardRecord, ctx: GameContext, card: InstalledCard = null,
+		converted: bool = false, points: int = -1, registry: AbilityRegistry = null) -> void:
+	if registry == null:
+		registry = ctx.get_meta("ability_registry", null) as AbilityRegistry
+	if converted and points >= 0:
+		# corp_agenda_points() reads agenda_points from the record.
+		record.agenda_points = points
+	if card == null:
+		card = InstalledCard.make_runtime_instance(record, "corp_score_area", "root", true)
+	else:
+		var server: Server = ctx.get_server(card.server_id)
+		if server:
+			server.remove_from_root(card)
+			ctx.remove_empty_remote_servers()
+		card.remove_counter("advancement", card.get_counter("advancement"))
+	ctx.corp_score_area.append(record)
+	ctx.corp_score_area_cards.append(card)
+	ctx.send_log("%s adds %s to their score area (%d agenda point%s)." % [
+		ctx.corp_name(), record.title, record.agenda_points, "" if record.agenda_points == 1 else "s"])
+	if not converted:
+		register_scored_agenda_listeners(card, ctx, registry)
+	ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 
 # Register ongoing event triggers for a Corp-scored agenda that lives in the
@@ -4299,64 +4408,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.corp_name(), aaci_amount, aaci_target.display_name(),
 				aaci_target.get_counter("advancement")])
 
-			# Score if it's an agenda that now meets its requirement.
-			if aaci_target.card_record == null or not aaci_target.card_record.is_agenda():
-				return
-			if not aaci_target.meets_advancement_requirement():
-				return
-
-			# Inline scoring (mirrors TurnManager._score_agenda without TurnManager dependency).
-			var aaci_record: CardRecord = aaci_target.card_record
-			ctx.send_log("%s scores %s! (%d agenda point%s)" % [
-				ctx.corp_name(), aaci_record.title, aaci_record.agenda_points,
-				"s" if aaci_record.agenda_points != 1 else ""])
-
-			# Remove from server.
-			var aaci_server: Server = ctx.get_server(aaci_target.server_id)
-			if aaci_server != null:
-				aaci_server.remove_from_root(aaci_target)
-				if aaci_server.is_empty() and aaci_server.is_remote():
-					ctx.remove_empty_remote_servers()
-
-			# Move to Corp score area.
-			ctx.corp_score_area.append(aaci_record)
-			ctx.corp_score_area_cards.append(aaci_target)
-			ctx.corp_last_scored_agenda_points   = aaci_record.agenda_points
-			ctx.corp_agendas_scored_this_turn   += 1
-			# Was installed this turn — leave corp_scored_agenda_not_installed_this_turn
-			# unchanged (only set to true if NOT installed this turn; scoring an installed
-			# card doesn't set it).
-
-			# Fire on_score ability (excess = 0 since we just hit the requirement exactly
-			# or beyond — pass actual excess for accuracy).
-			var aaci_excess: int = maxi(0,
-				aaci_target.get_counter("advancement") - aaci_record.advancement_requirement)
-			var aaci_ab_reg: AbilityRegistry = null
-			if ctx.has_meta("ability_registry"):
-				aaci_ab_reg = ctx.get_meta("ability_registry") as AbilityRegistry
-			if aaci_ab_reg != null:
-				var aaci_on_score = aaci_ab_reg.get_on_score(aaci_record.id)
-				if aaci_on_score != null:
-					ctx.current_event_data = {
-						"card":                aaci_target,
-						"card_instance_id":    aaci_target.runtime_instance_id,
-						"excess_advancement":  aaci_excess
-					}
-					ctx.current_ability_source_card_type = "agenda"
-					ctx.current_ability_source_card_id   = aaci_record.id
-					await execute_trigger(aaci_on_score as Dictionary, ctx)
-					ctx.current_event_data = {}
-					ctx.current_ability_source_card_type = ""
-					ctx.current_ability_source_card_id   = ""
-
-			# Notify listeners (Malapert, Phat Gioan, etc.)
-			await ctx.notify_event("corp_scores_agenda", {
-				"agenda_id":     aaci_record.id,
-				"agenda_points": aaci_record.agenda_points,
-				"server_id":     aaci_target.server_id
-			}, self)
-
-			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
+			# The engine scores at once where the Corp would score in its next
+			# scoring window (rule 1.17.3), through the shared path (plan step 3.1b).
+			await score_if_able(aaci_target, ctx)
 
 		"add_advancement_counters_on_installed_multi":
 			# Greasing the Palm (TAI): Place 1 advancement counter on each of up to N
@@ -9494,7 +9548,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				emit_signal("card_advanced", bd_target.card_id, bd_target.get_counter("advancement"))
 			# Corp may score if able (agenda meeting its advancement requirement)
 			if bd_target.card_record != null and bd_target.card_record.is_agenda() \
-					and bd_target.meets_advancement_requirement():
+					and bd_target.get_counter("advancement") >= effective_advancement_requirement(bd_target, ctx):
 				var bd_score_use := false
 				if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_optional_ability"):
 					bd_score_use = await ctx.corp_decision_maker.choose_optional_ability(
@@ -9502,7 +9556,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				else:
 					bd_score_use = true
 				if bd_score_use:
-					await score_agenda(bd_target, ctx)
+					await score_if_able(bd_target, ctx)
 			# End action phase regardless of whether scoring occurred
 			ctx.corp_action_phase_force_end = true
 
@@ -9860,13 +9914,11 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					rsa_chosen = (rsa_entry as Dictionary).get("card_record", null)
 			if rsa_chosen == null:
 				rsa_chosen = rsa_agendas[0] as CardRecord
-			# Score it from Archives through the shared scoring path (plan step 3.1).
+			# "Add it to your score area": not a score (rule 1.17.3e, plan step 3.1b).
 			ctx.corp_discard.erase(rsa_chosen)
 			ctx.corp_discard_facedown.erase(rsa_chosen.title)
-			ctx.send_log("[Regenesis] %s scores %s from Archives." % [ctx.corp_name(), rsa_chosen.title])
-			var rsa_scored_ic: InstalledCard = InstalledCard.make_runtime_instance(
-				rsa_chosen, "archives", "root", true)
-			await score_agenda(rsa_scored_ic, ctx)
+			ctx.send_log("[Regenesis] %s reveals %s in Archives." % [ctx.corp_name(), rsa_chosen.title])
+			add_to_corp_score_area(rsa_chosen, ctx)
 
 		# ── Sabotage ──────────────────────────────────────────────────────────────
 
@@ -12340,25 +12392,11 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if asta_record == null:
 				push_error("AbilityInterpreter: add_self_to_score_area — no current_op_card_record in ctx meta")
 				return
-			# Override agenda_points so corp_agenda_points() counts it correctly
-			asta_record.agenda_points = asta_points
-			# Create synthetic InstalledCard for score area tracking
-			var asta_ic := InstalledCard.make_runtime_instance(asta_record, "corp_score_area", "root", true)
-			ctx.corp_score_area.append(asta_record)
-			ctx.corp_score_area_cards.append(asta_ic)
-			ctx.corp_last_scored_agenda_points            = asta_points
-			ctx.corp_agendas_scored_this_turn            += 1
-			ctx.corp_scored_agenda_not_installed_this_turn = true
-			ctx.send_log("%s: %s scores as a %d-point agenda!" % [
-				ctx.corp_name(), asta_record.title, asta_points])
-			await ctx.notify_event("corp_scores_agenda", {
-				"agenda_id":     asta_record.id,
-				"agenda_points": asta_points,
-				"server_id":     ""
-			}, self)
+			# "Add this operation to your score area as an agenda": not a score
+			# (rule 1.17.3f, plan step 3.1b).
+			add_to_corp_score_area(asta_record, ctx, null, true, asta_points)
 			# Signal TurnManager not to also discard this card
 			ctx.set_meta("operation_scored_as_agenda", true)
-			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
 
 		# ── RWR Kingmaking: score a 1-point agenda directly from HQ ─────────────
 
@@ -12407,46 +12445,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# Remove from HQ.
 			ctx.corp_hand.erase(safh_chosen_entry)
 
-			# Create a synthetic InstalledCard (never was on a server).
-			var safh_ic := InstalledCard.make_runtime_instance(safh_record, "corp_score_area", "root", true)
-
-			# Move to score area.
-			ctx.corp_score_area.append(safh_record)
-			ctx.corp_score_area_cards.append(safh_ic)
-			ctx.corp_last_scored_agenda_points            = safh_record.agenda_points
-			ctx.corp_agendas_scored_this_turn            += 1
-			# Was never installed this turn (came from HQ).
-			ctx.corp_scored_agenda_not_installed_this_turn = true
-
-			ctx.send_log("%s scores %s directly from HQ! (%d agenda point%s)" % [
-				ctx.corp_name(), safh_record.title, safh_record.agenda_points,
-				"s" if safh_record.agenda_points != 1 else ""])
-
-			# Fire on_score ability for the scored agenda (excess advancement = 0).
-			var safh_ab_reg: AbilityRegistry = ctx.get_meta("ability_registry") as AbilityRegistry
-			if safh_ab_reg != null:
-				var safh_on_score = safh_ab_reg.get_on_score(safh_record.id)
-				if safh_on_score != null:
-					ctx.current_event_data = {
-						"card": safh_ic,
-						"card_instance_id": safh_ic.runtime_instance_id,
-						"excess_advancement": 0
-					}
-					ctx.current_ability_source_card_type = "agenda"
-					ctx.current_ability_source_card_id   = safh_record.id
-					await execute_trigger(safh_on_score as Dictionary, ctx)
-					ctx.current_event_data = {}
-					ctx.current_ability_source_card_type = ""
-					ctx.current_ability_source_card_id   = ""
-
-			# Broadcast so reactive cards (Pantograph, Lamplighter, etc.) can respond.
-			await ctx.notify_event("corp_scores_agenda", {
-				"agenda_id":     safh_record.id,
-				"agenda_points": safh_record.agenda_points,
-				"server_id":     ""
-			}, self)
-
-			ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
+			# "Add 1 agenda ... from HQ to your score area": not a score
+			# (rule 1.17.3e, plan step 3.1b).
+			add_to_corp_score_area(safh_record, ctx)
 
 		# ── RWR Jeitinho: add self to runner score area as an assassination agenda ──
 
@@ -12642,7 +12643,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.send_log("Flood the Market: no qualifying remote servers — no counters placed.")
 				return
 			ctx.send_log("Flood the Market: %d qualifying remote server(s)." % crpa_count)
-			var crpa_candidates: Array = ctx.all_installed()
+			# "Choose 1 installed card you can advance."
+			var crpa_candidates: Array = ctx.all_installed().filter(
+				func(c: InstalledCard): return c.can_be_advanced())
 			if crpa_candidates.is_empty():
 				ctx.send_log("Flood the Market: no installed Corp cards to advance.")
 				return
@@ -12656,50 +12659,9 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			ctx.send_log("Flood the Market: placed %d advancement counter(s) on %s." % [
 				crpa_count, crpa_target.display_name()])
 
-			# Score inline if the target is an agenda now meeting its requirement
-			# (Corp scores during the paid ability window; no extra click needed).
-			if crpa_target.card_record != null and crpa_target.card_record.is_agenda() \
-					and crpa_target.meets_advancement_requirement() \
-					and not ctx.mitosis_restricted_instance_ids.has(crpa_target.runtime_instance_id) \
-					and not ctx.corp_cannot_score_agendas_this_turn:
-				var crpa_record: CardRecord = crpa_target.card_record
-				ctx.send_log("%s scores %s! (%d agenda point%s)" % [
-					ctx.corp_name(), crpa_record.title, crpa_record.agenda_points,
-					"s" if crpa_record.agenda_points != 1 else ""])
-				var crpa_server: Server = ctx.get_server(crpa_target.server_id)
-				if crpa_server != null:
-					crpa_server.remove_from_root(crpa_target)
-					if crpa_server.is_empty() and crpa_server.is_remote():
-						ctx.remove_empty_remote_servers()
-				ctx.corp_score_area.append(crpa_record)
-				ctx.corp_score_area_cards.append(crpa_target)
-				ctx.corp_last_scored_agenda_points  = crpa_record.agenda_points
-				ctx.corp_agendas_scored_this_turn  += 1
-				var crpa_excess: int = maxi(0,
-					crpa_target.get_counter("advancement") - crpa_record.advancement_requirement)
-				var crpa_ab_reg: AbilityRegistry = null
-				if ctx.has_meta("ability_registry"):
-					crpa_ab_reg = ctx.get_meta("ability_registry") as AbilityRegistry
-				if crpa_ab_reg != null:
-					var crpa_on_score = crpa_ab_reg.get_on_score(crpa_record.id)
-					if crpa_on_score != null:
-						ctx.current_event_data = {
-							"card":               crpa_target,
-							"card_instance_id":   crpa_target.runtime_instance_id,
-							"excess_advancement": crpa_excess
-						}
-						ctx.current_ability_source_card_type = "agenda"
-						ctx.current_ability_source_card_id   = crpa_record.id
-						await execute_trigger(crpa_on_score as Dictionary, ctx)
-						ctx.current_event_data = {}
-						ctx.current_ability_source_card_type = ""
-						ctx.current_ability_source_card_id   = ""
-				await ctx.notify_event("corp_scores_agenda", {
-					"agenda_id":     crpa_record.id,
-					"agenda_points": crpa_record.agenda_points,
-					"server_id":     crpa_target.server_id
-				}, self)
-				ctx.check_win()   # rule 1.7: thresholds, Issuaq, draws
+			# The engine scores at once where the Corp would score in its next
+			# scoring window (rule 1.17.3), through the shared path (plan step 3.1b).
+			await score_if_able(crpa_target, ctx)
 
 		# ── VP32 Caveat Emptor: gain/lose clicks next turn ────────────────────────
 

@@ -423,6 +423,8 @@ baseline is recorded in [audit_fix_log.md](audit_fix_log.md) (2.4), and the suit
 - **Replay:** baseline seed 104032 (Ob vs Loup), the game that crashed, now plays with no script
   error. Big Deal scores Send a Message and the game ends the same way, Corp 7–3.
 - **Suite:** 315 passed, 0 failed, 4 known failures.
+- **Corrected in 3.1b:** Regenesis *adds* the agenda to the score area; it doesn't score it
+  (rule 1.17.3e). 3.1b gives it its own path.
 
 ### 3.1b Remaining effects that score on their own
 
@@ -437,6 +439,47 @@ the effective-requirement excess.
 - `add_advancement_counters_on_installed_multi` and `steal_agenda_from_runner_score` aren't used
   by any card. Remove them with the Phase 8 dead code.
 - **Tests:** one per card, checking score area, event and win check.
+
+**Result (2026-12-30):** done. Reading the card text against the Comprehensive Rules (v26.03,
+checked by a web-fetch agent) changed the shape of this step: only some of these cards score.
+- **Rules used.**
+  - 1.17.3e/f: a card an effect *adds* to the score area, including one added "as an
+    agenda", "is not considered scored or stolen".
+  - 1.17.5: a scored agenda's advancement counters return to the bank.
+  - 1.17.8: when-scored abilities use the last known count.
+  - 1.17.3/3b: the Corp may score in a scoring window on its turn and needn't score at once.
+- **Three entry points**, all in `AbilityInterpreter`:
+  - `score_if_able()` holds the checks that were only in the advance action: requirement,
+    Mitosis, Digital Rights Management, Vulnerability Audit, and Azef Protocol's
+    additional cost. Then it calls `score_agenda()`.
+  - `score_agenda()` now also returns the agenda's advancement counters to the bank after its
+    when-scored ability resolves.
+  - `add_to_corp_score_area()` moves the card and checks for a win, with no when-scored
+    ability, no `corp_scores_agenda` and no scored-this-turn bookkeeping. Ongoing abilities are
+    registered for real agendas but not for operations added "as an agenda" (rule 10.1.3).
+- **Who uses which.**
+  - `score_if_able()`: the advance action (TurnManager now just calls it), Big Deal ("score
+    that card, if able"), Tree Line and Slash and Burn, and Flood the Market. The counter
+    effects score at once, standing in for the next scoring window, as the advance action does.
+  - `add_to_corp_score_area()`: Regenesis, Kingmaking, Backroom Machinations and Myōshu.
+- **Behaviour that changed.**
+  - Big Deal, Tree Line, Slash and Burn and Flood the Market now respect Vulnerability Audit
+    and Azef Protocol's cost. Big Deal and the two counter cards also respect Mitosis and
+    Digital Rights Management.
+  - Adding to the score area no longer fires `corp_scores_agenda` (Pantograph, Malapert and
+    the like) or counts for Neurospike or "first agenda this turn".
+  - Kingmaking no longer meets Myōshu's condition.
+  - Flood the Market now offers only cards that can be advanced, as its text says.
+  - `TurnManager._score_agenda` is gone. The moved code also drops an
+    `emit_signal("card_trashed")` for a signal nothing declares (see 3.5).
+- **Not done.** `add_advancement_counters_on_installed_multi` and
+  `steal_agenda_from_runner_score` (no card uses them) still score on their own. They go with
+  the Phase 8 dead code.
+- **Tests:** RulesTest 32 (updated) to 36 cover Regenesis, Kingmaking and Backroom Machinations
+  (added, not scored), Tree Line's counters (scored, counters returned) and Flood the Market
+  (scored, but not under Digital Rights Management). 8 of their checks fail on the 3.1 code.
+- **Checks:** suite 334 passed, 0 failed, 4 known failures. 20 baseline-seeded games (4 per
+  matchup), paired with the baseline: all 20 had the same winner, with no script errors.
 
 ### 3.2 Identity abilities that never load (G2)
 
@@ -467,6 +510,9 @@ the effective-requirement excess.
 - `credits_changed`, `hand_changed` and `card_advanced` are emitted 22 times from
   `AbilityInterpreter.gd` but never declared. Declare them (or move the emits to `GameContext`
   where the UI already listens), and connect the UI so it updates.
+- Found in 3.1b: TurnManager also emitted an undeclared `card_trashed` when paying Azef
+  Protocol's cost. That emit was dropped when the code moved to `score_if_able()`. Check for
+  others like it.
 
 ### 3.5b Runner AI mode choice returns the wrong type (found in step 1.1)
 
@@ -709,7 +755,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 2.4 | Self-play report + baseline | done |
 | 2.5 | Hygiene | done |
 | 3.1 | G1 Big Deal / Regenesis | done |
-| 3.1b | Remaining effects that score on their own | |
+| 3.1b | Remaining effects that score on their own | done |
 | 3.2 | G2 identity keys | |
 | 3.3 | G3 missing handlers | |
 | 3.4 | G4 discard await | |

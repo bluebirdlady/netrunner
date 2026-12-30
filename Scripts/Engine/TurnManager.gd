@@ -1462,73 +1462,10 @@ func _do_advance(player: String, action: GameAction) -> void:
 	# Fire on_advance for identity abilities (e.g. Weyland: Built to Last)
 	await ctx.notify_event("on_advance", {"card_id": card_id}, interpreter)
 
-	# Check if agenda can be scored (accounting for variable advancement requirements)
-	if card.card_record != null and card.card_record.is_agenda():
-		if card.get_counter("advancement") >= _get_effective_advancement_requirement(card):
-			# Midnight Sun: Mitosis — card cannot be scored this turn if restricted.
-			if ctx.mitosis_restricted_instance_ids.has(card.runtime_instance_id):
-				ctx.send_log("[Mitosis] %s cannot be scored this turn." % card.display_name())
-				return
-			# Digital Rights Management: agendas cannot be scored for the rest of the turn.
-			if ctx.corp_cannot_score_agendas_this_turn:
-				ctx.send_log("[Digital Rights Management] Cannot score agendas this turn.")
-				return
-			# Vulnerability Audit: cannot be scored if it was installed this turn.
-			var score_restriction_def: Dictionary = ability_registry._abilities.get(card.card_id, {}) as Dictionary
-			if score_restriction_def.get("cannot_score_if_installed_this_turn", false) \
-					and card.card_record != null and ctx.corp_installed_this_turn.has(card.card_record.id):
-				ctx.send_log("[%s] cannot be scored — it was installed this turn." % card.display_name())
-				return
-			# Azef Protocol (and any future agenda with additional scoring cost):
-			# Corp must trash 1 other installed card before scoring.
-			var agenda_def: Dictionary = ability_registry._abilities.get(card.card_id, {}) as Dictionary
-			if agenda_def.get("additional_cost_score_trash_installed", false):
-				var cost_candidates: Array = ctx.all_installed().filter(
-					func(c: InstalledCard): return c != card and c.card_record != null
-				)
-				if cost_candidates.is_empty():
-					ctx.send_log("[%s] No installed cards to trash as additional scoring cost — cannot score yet." % card.display_name())
-				else:
-					var cost_target: InstalledCard = null
-					if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_trash_from_rig"):
-						cost_target = await ctx.corp_decision_maker.choose_trash_from_rig(cost_candidates, ctx)
-					else:
-						# AI / fallback: trash the least valuable card (no rezzed ice if possible)
-						cost_target = cost_candidates[0] as InstalledCard
-						for cc in cost_candidates:
-							var cic: InstalledCard = cc as InstalledCard
-							if cic != null and not cic.is_rezzed:
-								cost_target = cic
-								break
-					if cost_target != null:
-						var cost_was_rezzed: bool = cost_target.is_rezzed
-						var cost_rez_cost: int = cost_target.card_record.cost if cost_target.card_record else 0
-						var cost_server_id: String = cost_target.server_id
-						var cost_server: Server = ctx.get_server(cost_target.server_id)
-						if cost_server:
-							cost_server.remove_from_root(cost_target)
-							ctx.remove_empty_remote_servers()
-						ctx.unregister_all_card_effects(cost_target.runtime_instance_id)
-						if cost_target.card_record:
-							ctx.corp_discard.append(cost_target.card_record)
-							# MS-L013: mark as facedown (Corp-side trash)
-							ctx.corp_discard_facedown[cost_target.card_record.title] = true
-							ctx.corp_cards_added_to_archives_this_turn += 1
-						ctx.send_log("[%s] %s trashes %s as additional scoring cost." % [
-							card.display_name(), ctx.corp_name(), cost_target.display_name()])
-						if not ctx.simulation_mode:
-							emit_signal("card_trashed", cost_target.card_id, cost_target.server_id)
-						# MS-L003: fire Ob trigger if rezzed card was trashed as scoring cost
-						if cost_was_rezzed and not ctx.corp_is_installing:
-							await ctx.notify_event("corp_trashes_own_rezzed_card", {
-								"card_id": cost_target.card_id,
-								"rez_cost": cost_rez_cost,
-								"server_id": cost_server_id
-							}, interpreter)
-						await _score_agenda(card)
-					# If cost_target == null (Corp declined), skip scoring
-			else:
-				await _score_agenda(card)
+	# Score the agenda if it now can be (requirement, restrictions, extra costs):
+	# AbilityInterpreter.score_if_able() (plan step 3.1b).
+	if await interpreter.score_if_able(card, ctx, ability_registry):
+		_check_win_conditions()
 
 
 func _do_play_operation(player: String, action: GameAction) -> void:
@@ -2459,13 +2396,6 @@ func _end_game(winner: String, reason: String, category: String = "other") -> vo
 
 
 # ── Agenda scoring ────────────────────────────────────────────────────────────
-
-# The score action. The work is in AbilityInterpreter.score_agenda(), which card
-# effects that score (Big Deal, Regenesis) share (plan step 3.1).
-func _score_agenda(card: InstalledCard) -> void:
-	if await interpreter.score_agenda(card, ctx, ability_registry):
-		# Signal game over at once if the Corp won by scoring.
-		_check_win_conditions()
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

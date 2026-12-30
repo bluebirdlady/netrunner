@@ -33,7 +33,11 @@ extends Control
 #  29. Every way a game ends records a machine-readable win_category (plan step 2.4)
 #  30. Big Deal scores through the shared path: points count, event fires (plan step 3.1)
 #  31. A Big Deal score that reaches 7 wins the game
-#  32. Regenesis scores a facedown agenda from Archives through the shared path
+#  32. Regenesis adds a facedown agenda from Archives to the score area: not a score (1.17.3e)
+#  33. Kingmaking adds a 1-point agenda from HQ: not a score
+#  34. Backroom Machinations adds itself as a 1-point agenda: not a score (1.17.3f)
+#  35. Tree Line's counters score an agenda through score_if_able; counters return (1.17.5)
+#  36. Flood the Market scores through score_if_able and respects Digital Rights Management
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -95,6 +99,10 @@ func _on_run_pressed() -> void:
 	await _test_big_deal_scores()
 	await _test_big_deal_score_wins()
 	await _test_regenesis_scores_from_archives()
+	await _test_kingmaking_adds_from_hq()
+	await _test_backroom_machinations_adds_itself()
+	await _test_tree_line_scores_via_score_if_able()
+	await _test_flood_the_market_respects_drm()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -696,7 +704,7 @@ func _test_big_deal_score_wins() -> void:
 
 
 func _test_regenesis_scores_from_archives() -> void:
-	_log("[b]Test 32[/b] — Regenesis scores a facedown agenda from Archives")
+	_log("[b]Test 32[/b] — Regenesis adds a facedown agenda from Archives (not scored)")
 	var ctx := _make_ctx()
 	var buried := _agenda("buried_agenda", 3)
 	ctx.corp_discard.append(buried)
@@ -709,7 +717,90 @@ func _test_regenesis_scores_from_archives() -> void:
 	_expect_eq("score-area cards stay in step", ctx.corp_score_area_cards.size(), ctx.corp_score_area.size())
 	_expect_eq("Corp points", ctx.corp_agenda_points(), 3)
 	_expect_eq("left Archives", ctx.corp_discard.has(buried), false)
-	_expect_eq("corp_scores_agenda fired (listener +1 credit)", ctx.corp_credits, 6)
+	_expect_eq("corp_scores_agenda not fired (no listener credit)", ctx.corp_credits, 5)
+	_expect_eq("not counted as scored this turn", ctx.corp_agendas_scored_this_turn, 0)
+	_log("")
+
+
+# Watches corp_scores_agenda: each event gives the Corp 1 credit.
+func _watch_scores(ctx: GameContext) -> void:
+	ctx.register_listener("corp_scores_agenda", "test_score_watcher",
+		{"effects": [{"type": "gain_credits", "params": {"subject": "corp", "amount": 1}}]})
+
+
+func _test_kingmaking_adds_from_hq() -> void:
+	_log("[b]Test 33[/b] — Kingmaking's second effect adds a 1-point agenda from HQ (not scored)")
+	var ctx := _make_ctx()
+	var small := _agenda("small_agenda", 1)
+	ctx.corp_hand.append({"card_id": small.id, "card_record": small})
+	_watch_scores(ctx)
+	var tm := TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "score_agenda_from_hq_direct",
+		"params": {"optional": false, "max_points": 1}}]}, ctx)
+	_expect_eq("in score area", ctx.corp_score_area.has(small), true)
+	_expect_eq("left HQ", ctx.corp_hand.size(), 0)
+	_expect_eq("Corp points", ctx.corp_agenda_points(), 1)
+	_expect_eq("corp_scores_agenda not fired", ctx.corp_credits, 5)
+	_expect_eq("Myōshu condition not met", ctx.corp_scored_agenda_not_installed_this_turn, false)
+	_log("")
+
+
+func _test_backroom_machinations_adds_itself() -> void:
+	_log("[b]Test 34[/b] — Backroom Machinations adds itself as a 1-point agenda (not scored)")
+	var ctx := _make_ctx()
+	var op := CardRecord.new()
+	op.id = "backroom_machinations_test"
+	op.title = "Backroom Machinations"
+	op.card_type = "operation"
+	op.side = "corp"
+	ctx.set_meta("current_op_card_record", op)
+	_watch_scores(ctx)
+	var tm := TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "add_self_to_score_area",
+		"params": {"points": 1}}]}, ctx)
+	_expect_eq("in score area", ctx.corp_score_area.has(op), true)
+	_expect_eq("Corp points", ctx.corp_agenda_points(), 1)
+	_expect_eq("operation not discarded", ctx.get_meta("operation_scored_as_agenda", false), true)
+	_expect_eq("corp_scores_agenda not fired", ctx.corp_credits, 5)
+	_expect_eq("not counted as scored this turn", ctx.corp_agendas_scored_this_turn, 0)
+	_log("")
+
+
+func _test_tree_line_scores_via_score_if_able() -> void:
+	_log("[b]Test 35[/b] — Placing counters scores through score_if_able; counters return to the bank")
+	var setup := _ctx_with_remote_agenda(2)   # 4-advancement agenda in remote_0
+	var ctx: GameContext = setup["ctx"]
+	var card: InstalledCard = setup["card"]
+	card.add_counter("advancement", 1)
+	var tm := TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "add_advancement_counters_on_installed",
+		"params": {"amount": 3, "target_zone": "root"}}]}, ctx)
+	_expect_eq("scored", ctx.corp_score_area.size(), 1)
+	_expect_eq("corp_scores_agenda fired", ctx.corp_credits, 6)
+	_expect_eq("counted as scored this turn", ctx.corp_agendas_scored_this_turn, 1)
+	_expect_eq("advancement counters returned to the bank", card.get_counter("advancement"), 0)
+	_log("")
+
+
+func _test_flood_the_market_respects_drm() -> void:
+	_log("[b]Test 36[/b] — Flood the Market scores via score_if_able, but not under Digital Rights Management")
+	for drm in [false, true]:
+		var setup := _ctx_with_remote_agenda(2)
+		var ctx: GameContext = setup["ctx"]
+		var card: InstalledCard = setup["card"]
+		# Four iced remotes with a non-advanceable root card: 4 counters, enough to score.
+		for k in range(1, 5):
+			var srv := Server.make("remote_%d" % k)
+			srv.root.append(InstalledCard.make_runtime_instance(_plain_card("asset_%d" % k, "asset"), srv.server_id, "root", false))
+			srv.ice.append(InstalledCard.make_runtime_instance(_plain_card("ice_%d" % k, "ice"), srv.server_id, "ice", false))
+			ctx.servers[srv.server_id] = srv
+		ctx.corp_cannot_score_agendas_this_turn = drm
+		var tm := TurnManager.new(ctx, _ability_registry)
+		# The only card that can be advanced is the agenda, so it is the target.
+		await tm.interpreter.execute_trigger({"effects": [{"type": "count_remotes_place_advancements"}]}, ctx)
+		var label := "with DRM" if drm else "without DRM"
+		_expect_eq("%s: agenda scored" % label, ctx.corp_score_area_cards.has(card), not drm)
+		_expect_eq("%s: counters left on agenda" % label, card.get_counter("advancement"), 4 if drm else 0)
 	_log("")
 
 
@@ -735,6 +826,15 @@ func _log_index(ctx: GameContext, needle: String) -> int:
 		if needle in (ctx.event_log[i] as String):
 			return i
 	return -1
+
+
+func _plain_card(id: String, card_type: String) -> CardRecord:
+	var r := CardRecord.new()
+	r.id        = id
+	r.title     = id
+	r.card_type = card_type
+	r.side      = "corp"
+	return r
 
 
 func _agenda(id: String, points: int) -> CardRecord:
