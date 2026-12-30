@@ -31,6 +31,9 @@ extends Control
 #  27. Card references in a clone point at the clone's cards; real-game metas stay behind
 #  28. InstalledCard.clone copies every variable (installed_turn, is_facedown, metas)
 #  29. Every way a game ends records a machine-readable win_category (plan step 2.4)
+#  30. Big Deal scores through the shared path: points count, event fires (plan step 3.1)
+#  31. A Big Deal score that reaches 7 wins the game
+#  32. Regenesis scores a facedown agenda from Archives through the shared path
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -89,6 +92,9 @@ func _on_run_pressed() -> void:
 	_test_clone_remaps_card_references()
 	_test_installed_card_clone_complete()
 	await _test_win_categories()
+	await _test_big_deal_scores()
+	await _test_big_deal_score_wins()
+	await _test_regenesis_scores_from_archives()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -643,6 +649,67 @@ func _test_win_categories() -> void:
 	ctx = _make_ctx()
 	ctx.end_game("corp", "test")
 	_expect_eq("default", ctx.win_category, "other")
+	_log("")
+
+
+# A context with one remote holding a 2-point, 4-advancement agenda, and a
+# corp_scores_agenda listener that gives the Corp 1 credit, so the event shows.
+func _ctx_with_remote_agenda(points: int) -> Dictionary:
+	var ctx := _make_ctx()
+	var rec := _agenda("deal_target", points)
+	rec.advancement_requirement = 4
+	var card := InstalledCard.make_runtime_instance(rec, "remote_0", "root", true)
+	var remote := Server.make("remote_0")
+	remote.root.append(card)
+	ctx.servers["remote_0"] = remote
+	ctx.register_listener("corp_scores_agenda", "test_score_watcher",
+		{"effects": [{"type": "gain_credits", "params": {"subject": "corp", "amount": 1}}]})
+	return {"ctx": ctx, "card": card}
+
+
+func _test_big_deal_scores() -> void:
+	_log("[b]Test 30[/b] — Big Deal places 4 counters and scores through the shared path")
+	var setup := _ctx_with_remote_agenda(2)
+	var ctx: GameContext = setup["ctx"]
+	var tm := TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "big_deal_play"}]}, ctx)
+	_expect_eq("no script error, agenda in score area", ctx.corp_score_area.size(), 1)
+	_expect_eq("Corp points", ctx.corp_agenda_points(), 2)
+	_expect_eq("empty remote removed", ctx.servers.has("remote_0"), false)
+	_expect_eq("corp_scores_agenda fired (listener +1 credit)", ctx.corp_credits, 6)
+	_expect_eq("scored this turn", ctx.corp_agendas_scored_this_turn, 1)
+	_expect_eq("action phase ends", ctx.corp_action_phase_force_end, true)
+	_log("")
+
+
+func _test_big_deal_score_wins() -> void:
+	_log("[b]Test 31[/b] — Corp at 5 points, Big Deal scores a 2-pointer: Corp wins")
+	var setup := _ctx_with_remote_agenda(2)
+	var ctx: GameContext = setup["ctx"]
+	ctx.corp_score_area.append(_agenda("earlier_5", 5))
+	var tm := TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "big_deal_play"}]}, ctx)
+	_expect_eq("game_over", ctx.game_over, true)
+	_expect_eq("winner", ctx.winner, "corp")
+	_expect_eq("win_category", ctx.win_category, "agenda_points")
+	_log("")
+
+
+func _test_regenesis_scores_from_archives() -> void:
+	_log("[b]Test 32[/b] — Regenesis scores a facedown agenda from Archives")
+	var ctx := _make_ctx()
+	var buried := _agenda("buried_agenda", 3)
+	ctx.corp_discard.append(buried)
+	ctx.corp_discard_facedown[buried.title] = true
+	ctx.register_listener("corp_scores_agenda", "test_score_watcher",
+		{"effects": [{"type": "gain_credits", "params": {"subject": "corp", "amount": 1}}]})
+	var tm := TurnManager.new(ctx, _ability_registry)
+	await tm.interpreter.execute_trigger({"effects": [{"type": "regenesis_score_from_archives"}]}, ctx)
+	_expect_eq("no script error, agenda in score area", ctx.corp_score_area.has(buried), true)
+	_expect_eq("score-area cards stay in step", ctx.corp_score_area_cards.size(), ctx.corp_score_area.size())
+	_expect_eq("Corp points", ctx.corp_agenda_points(), 3)
+	_expect_eq("left Archives", ctx.corp_discard.has(buried), false)
+	_expect_eq("corp_scores_agenda fired (listener +1 credit)", ctx.corp_credits, 6)
 	_log("")
 
 

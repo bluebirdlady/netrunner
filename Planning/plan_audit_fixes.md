@@ -399,6 +399,45 @@ baseline is recorded in [audit_fix_log.md](audit_fix_log.md) (2.4), and the suit
   `check_win()` from 1.2.
 - **Tests:** each card scores correctly and fires `corp_scores_agenda`.
 
+**Result (2026-12-30):** done.
+- **One scoring path.** `AbilityInterpreter.score_agenda(card, ctx, registry)` now holds what
+  `TurnManager._score_agenda` did:
+  - A Teia's block on scoring
+  - score area and scored-this-turn counts
+  - Myōshu and Issuaq tracking
+  - removing the agenda from its server
+  - the when-scored ability, with excess advancement against the *effective* requirement
+  - registering the agenda's ongoing abilities
+  - `corp_scores_agenda`, then `check_win()`
+
+  The score action, Big Deal and Regenesis all use it. `register_scored_agenda_listeners` and
+  `effective_advancement_requirement` moved to the interpreter too; TurnManager delegates.
+- **Big Deal** crashed after adding the agenda to the score area. So the points counted, but its
+  when-scored ability, the scoring event and the win check never ran, and the Corp's action
+  phase didn't end.
+- **Regenesis** crashed before adding the agenda to the score area, so a Regenesis score never
+  counted at all. Its event also used `card_id` where listeners read `agenda_id`.
+- **Tests:** RulesTest 30–32. Big Deal scores, fires the event and ends the action phase; a Big
+  Deal score to 7 wins; Regenesis scores a facedown agenda from Archives. All 9 checks fail on
+  the old code.
+- **Replay:** baseline seed 104032 (Ob vs Loup), the game that crashed, now plays with no script
+  error. Big Deal scores Send a Message and the game ends the same way, Corp 7–3.
+- **Suite:** 315 passed, 0 failed, 4 known failures.
+
+### 3.1b Remaining effects that score on their own
+
+Found in 3.1: four more effects copy parts of the scoring code instead of calling
+`score_agenda()`, so they skip some of Myōshu/Issuaq tracking, ongoing-ability registration or
+the effective-requirement excess.
+- `add_advancement_counters_on_installed` (Tree Line, Slash and Burn Agriculture),
+  `score_agenda_from_hq_direct` (Kingmaking) and `count_remotes_place_advancements` (Flood the
+  Market): route through `score_agenda()`.
+- `add_self_to_score_area` (Backroom Machinations, Myōshu) scores an operation as an agenda.
+  Check which parts of the shared path apply before routing it.
+- `add_advancement_counters_on_installed_multi` and `steal_agenda_from_runner_score` aren't used
+  by any card. Remove them with the Phase 8 dead code.
+- **Tests:** one per card, checking score area, event and win check.
+
 ### 3.2 Identity abilities that never load (G2)
 
 - Rename the keys in `Data/abilities.json` for `tao_salonga`, `rene_loup_arcemont` and
@@ -639,7 +678,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 - **Stale data:** confirm `Data/Campaign/` and `Campaign/cards.json` (11 MB) are unused, then
   remove them.
 - **Godot-imported CSVs:** set the CSV importer to keep the coverage CSVs as data, then delete the
-  86 `*.translation` files.
+  86 `*.translation` files. *(Done in 2.5.)*
 - **Mulligan in the engine:** move the duplicated logic out of `Main.gd` and `SelfPlayRunner.gd`.
 - **Card-id special cases:** replace the ~39 hard-coded card-id comparisons with ability data,
   as they come up.
@@ -669,7 +708,8 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 2.3 | G10 clone completeness | done |
 | 2.4 | Self-play report + baseline | done |
 | 2.5 | Hygiene | done |
-| 3.1 | G1 Big Deal / Regenesis | |
+| 3.1 | G1 Big Deal / Regenesis | done |
+| 3.1b | Remaining effects that score on their own | |
 | 3.2 | G2 identity keys | |
 | 3.3 | G3 missing handlers | |
 | 3.4 | G4 discard await | |

@@ -2460,101 +2460,12 @@ func _end_game(winner: String, reason: String, category: String = "other") -> vo
 
 # ── Agenda scoring ────────────────────────────────────────────────────────────
 
-func _register_scored_agenda_listeners(card: InstalledCard) -> void:
-	# Register ongoing event triggers for a Corp-scored agenda that lives in the
-	# Corp's score area.  These cover abilities that fire each turn (e.g. Lightning
-	# Laboratory: run_start → free rez; corp_turn_end → derez those ice) or that
-	# need click_action support (e.g. Basalt Spire counter ability).
-	var instance_id: String  = card.runtime_instance_id if card.runtime_instance_id != "" else card.card_id
-	var card_def: Dictionary = ability_registry._abilities.get(card.card_id, {}) as Dictionary
-	if card_def.is_empty():
-		return
-	for event_type in [
-			"corp_turn_start", "runner_turn_start", "corp_turn_end", "runner_turn_end",
-			"run_start", "successful_run", "breach_complete", "runner_steals_agenda",
-			"runner_takes_tags", "corp_scores_agenda", "runner_trashes_during_breach",
-			"before_breach", "card_accessed_event", "corp_card_trashed_from_server",
-			"corp_purges_virus_counters"]:
-		var trigger_def = card_def.get(event_type, null)
-		if trigger_def != null:
-			ctx.register_listener(event_type, instance_id, trigger_def as Dictionary)
-
-
+# The score action. The work is in AbilityInterpreter.score_agenda(), which card
+# effects that score (Big Deal, Regenesis) share (plan step 3.1).
 func _score_agenda(card: InstalledCard) -> void:
-	var record: CardRecord = card.card_record
-
-	# A Teia: IP Recovery — cannot score a card that was freely installed this turn.
-	if card.runtime_instance_id in ctx.a_teia_free_installed_instance_ids:
-		ctx.send_log("[A Teia] %s cannot be scored this turn — it was freely installed by A Teia's ability." % \
-			record.title)
-		return
-
-	ctx.send_log("%s scores %s! (%d agenda points)" % [ctx.corp_name(), record.title, record.agenda_points])
-	ctx.corp_score_area.append(record)
-	# Also keep the InstalledCard so Dividends effects can access counters on the scored card
-	ctx.corp_score_area_cards.append(card)
-	ctx.corp_last_scored_agenda_points  = record.agenda_points
-	ctx.corp_agendas_scored_this_turn  += 1
-	# Myōshu play condition: track if any scored agenda was NOT installed this turn.
-	if not ctx.corp_installed_this_turn.has(record.id):
-		ctx.corp_scored_agenda_not_installed_this_turn = true
-
-	# Issuaq Adaptics: Sustaining Diversity (Parhelion) — whenever Corp scores an agenda
-	# that was not installed OR advanced this turn, place 1 power counter on the identity.
-	if ctx.corp_identity != null and \
-			ctx.corp_identity.id == "issuaq_adaptics_sustaining_diversity":
-		var issuaq_was_installed: bool = ctx.corp_installed_this_turn.has(record.id)
-		var issuaq_was_advanced: bool  = ctx.corp_advanced_this_turn.has(record.id)
-		if not issuaq_was_installed and not issuaq_was_advanced:
-			ctx.corp_identity_counters["power"] = \
-				ctx.corp_identity_counters.get("power", 0) + 1
-			ctx.send_log("[Issuaq] %s scored without installing/advancing this turn — power counter placed (%d total, need %d pts to win)." % [
-				record.title,
-				ctx.corp_identity_counters.get("power", 0),
-				ctx.corp_points_to_win()
-			])
-
-	# Remove from server
-	var server: Server = ctx.get_server(card.server_id)
-	if server:
-		server.remove_from_root(card)
-		ctx.remove_empty_remote_servers()
-
-	# Calculate excess advancement counters for the Dividends mechanic.
-	# Excess = counters beyond the EFFECTIVE requirement (accounting for variable discounts).
-	var excess: int = max(0, card.get_counter("advancement") - _get_effective_advancement_requirement(card))
-
-	# Fire on_score ability of the scored agenda.
-	# Set current_event_data so effects like place_dividend_counters can read the
-	# scored card's instance_id and the excess advancement count.
-	var on_score_def = ability_registry.get_on_score(record.id)
-	if on_score_def != null:
-		ctx.current_event_data = {
-			"card": card,
-			"card_instance_id": card.runtime_instance_id,
-			"excess_advancement": excess
-		}
-		ctx.current_ability_source_card_type = "agenda"
-		ctx.current_ability_source_card_id   = record.id
-		await interpreter.execute_trigger(on_score_def as Dictionary, ctx)
-		ctx.current_event_data = {}
-		ctx.current_ability_source_card_type = ""
-		ctx.current_ability_source_card_id   = ""
-
-	# Register ongoing event listeners for the scored agenda's ongoing abilities
-	# (e.g. Lightning Lab run_start, corp_turn_end; Basalt Spire click_action).
-	_register_scored_agenda_listeners(card)
-
-	# Broadcast so runner cards (e.g. Pantograph) and corp ICE (e.g. Lamplighter) can respond.
-	# server_id is still valid on the InstalledCard even after removal from the server array.
-	await ctx.notify_event("corp_scores_agenda", {
-		"agenda_id":    record.id,
-		"agenda_points": record.agenda_points,
-		"server_id":    card.server_id
-	}, interpreter)
-
-	# Check win condition immediately — Corp may have won by scoring
-	_check_win_conditions()
+	if await interpreter.score_agenda(card, ctx, ability_registry):
+		# Signal game over at once if the Corp won by scoring.
+		_check_win_conditions()
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -2563,26 +2474,7 @@ func _score_agenda(card: InstalledCard) -> void:
 # Parhelion variable-advancement agendas (Regulatory Capture, Freedom of Information,
 # Ontological Dependence) and any other in-set advancement reductions.
 func _get_effective_advancement_requirement(card: InstalledCard) -> int:
-	if card == null or card.card_record == null:
-		return 999
-	var base: int = card.card_record.advancement_requirement
-	var card_def: Dictionary = ability_registry._abilities.get(card.card_id, {}) as Dictionary
-
-	# Regulatory Capture (Weyland): -1 per bad publicity, max 4 reduction.
-	var per_bad_pub_def: Variant = card_def.get("advancement_reduction_per_bad_pub", null)
-	if per_bad_pub_def != null:
-		var max_red: int = (per_bad_pub_def as Dictionary).get("max_reduction", 4)
-		base = max(0, base - mini(ctx.corp_bad_pub, max_red))
-
-	# Freedom of Information (NBN): -1 per Runner tag.
-	if card_def.get("advancement_reduction_per_runner_tag", false):
-		base = max(0, base - ctx.runner_tags)
-
-	# Ontological Dependence (Jinteki): -1 per core damage Runner has taken.
-	if card_def.get("advancement_reduction_per_core_damage", false):
-		base = max(0, base - ctx.runner_core_damage_taken)
-
-	return base
+	return interpreter.effective_advancement_requirement(card, ctx, ability_registry)
 
 
 func _spend_click(player: String) -> void:
