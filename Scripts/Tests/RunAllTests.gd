@@ -69,7 +69,17 @@ func _ready() -> void:
 	print("  TOTAL: %d passed, %d failed, %d known failures, %d suites did not run"
 			% [total_pass, total_fail, total_known, broken.size()])
 
-	get_tree().quit(1 if total_fail > 0 or not broken.is_empty() else 0)
+	# Any effect or condition type that reached a dispatcher's fallback arm while the
+	# suites ran is a failure: it means a card did nothing where it should have acted.
+	var unknown: Dictionary = AbilityInterpreter.unknown_types
+	if not unknown.is_empty():
+		print("  UNKNOWN TYPES hit during the run (each fails the suite):")
+		var unknown_keys: Array = unknown.keys()
+		unknown_keys.sort()
+		for key in unknown_keys:
+			print("    %s  (%d times)" % [key, unknown[key]])
+
+	get_tree().quit(1 if total_fail > 0 or not broken.is_empty() or not unknown.is_empty() else 0)
 
 
 # Builds the node layout a test script expects, runs it, and collects its counts.

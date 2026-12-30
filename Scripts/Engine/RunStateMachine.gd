@@ -1612,6 +1612,24 @@ func _steal_agenda(card_record: CardRecord, source: Variant = null) -> void:
 		ctx.runner_credits -= sc_credits
 		ctx.send_log("[Access] Runner pays %d cr to steal %s." % [sc_credits, card_record.title])
 
+	# Additional steal cost: trash 1 installed program (SDS Drone Deployment). The Runner
+	# chooses which; with no installed program the agenda cannot be stolen.
+	if sc_def.get("steal_costs_trash_program", false):
+		var sctp_programs: Array = ctx.runner_rig.filter(func(c: InstalledCard) -> bool:
+			return c != null and c.card_record != null and c.card_record.card_type == "program")
+		if sctp_programs.is_empty():
+			ctx.send_log("[Access] Runner cannot steal %s — no installed program to trash." % card_record.title)
+			return
+		var sctp_target: InstalledCard = null
+		if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_trash_from_rig"):
+			sctp_target = await ctx.runner_decision_maker.choose_trash_from_rig(sctp_programs, ctx)
+		if sctp_target == null or not sctp_programs.has(sctp_target):
+			sctp_target = sctp_programs[0] as InstalledCard
+		interpreter._trash_installed_card(sctp_target, ctx)
+		if sctp_target.card_record != null:
+			ctx.runner_discard.append(sctp_target.card_record)
+		ctx.send_log("[Access] Runner trashes %s to steal %s." % [sctp_target.display_name(), card_record.title])
+
 	# NAPD Cordon (Uprising lockdown): additional steal cost = 4cr + 2cr per
 	# advancement counter on the agenda being stolen.
 	var napd_active := false

@@ -16,6 +16,11 @@ extends RefCounted
 
 var _encounter_processor: EncounterProcessor = EncounterProcessor.new()
 
+# Effect and condition types that reached a dispatcher's fallback arm, as
+# "effect:<type>" / "condition:<type>" -> count. The headless test runner fails
+# when this is not empty, so a type with no handler cannot pass silently.
+static var unknown_types: Dictionary = {}
+
 
 # ── Public entry points ───────────────────────────────────────────────────────
 
@@ -1004,6 +1009,7 @@ func _evaluate_condition(condition: Dictionary, ctx: GameContext) -> bool:
 
 		_:
 			push_error("AbilityInterpreter: unknown condition type '%s'" % ctype)
+			unknown_types["condition:" + ctype] = int(unknown_types.get("condition:" + ctype, 0)) + 1
 			return false
 
 
@@ -2828,6 +2834,73 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if key != "":
 				ctx.run_modifiers[key] = value
 				ctx.send_log("Run modifier set: %s = %d" % [key, value])
+
+		"run_server_access_other_root":
+			# Pinhole Threading: Run any server. If successful, instead of breaching the
+			# attacked server, access 1 card in the root of another server. An agenda
+			# accessed this way cannot be stolen or trashed.
+			# params: can_steal_agendas (default false), can_trash (default false); both
+			# apply only to agendas, as the card text says.
+			var rsaor_servers: Array = ["hq", "rd", "archives"]
+			for rsaor_remote in ctx.get_remote_servers():
+				rsaor_servers.append((rsaor_remote as Server).server_id)
+			var rsaor_chosen: String = rsaor_servers[0]
+			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_server"):
+				rsaor_chosen = await ctx.runner_decision_maker.choose_server(rsaor_servers, ctx)
+			ctx.set_meta("chosen_run_server", rsaor_chosen)
+			var rsaor_protect: bool = not (params.get("can_steal_agendas", false) as bool) \
+				or not (params.get("can_trash", false) as bool)
+			var rsaor_lid := InstalledCard.next_instance_id("pinhole")
+			ctx.register_listener("successful_run", rsaor_lid, {
+				"effects": [{"type": "set_substitute_breach_effect", "params": {"effects": [
+					{"type": "access_card_in_other_root", "params": {"protect_agendas": rsaor_protect}}
+				]}}]
+			})
+			ctx.run_modifiers["run_event_active"] = 1
+			if ctx.has_meta("on_run_started"):
+				(ctx.get_meta("on_run_started") as Callable).call(rsaor_chosen)
+				await Engine.get_main_loop().process_frame
+			var rsaor_rsm: Object = ctx.get_meta("run_state_machine") if ctx.has_meta("run_state_machine") else null
+			if rsaor_rsm == null:
+				push_error("run_server_access_other_root: no run_state_machine on ctx")
+				ctx.unregister_all_card_effects(rsaor_lid)
+				return
+			await rsaor_rsm.execute(rsaor_chosen)
+			ctx.unregister_all_card_effects(rsaor_lid)
+
+		"access_card_in_other_root":
+			# Pinhole Threading's substitute for the breach: the Runner accesses 1 card in
+			# the root of a server other than the one attacked.
+			# params: protect_agendas (default true) — an agenda accessed this way cannot
+			# be stolen or trashed (reuses the per-run steal/trash block list).
+			var acior_pool: Array = []
+			for acior_srv in ctx.servers.values():
+				var acior_s: Server = acior_srv as Server
+				if acior_s == null or acior_s.server_id == ctx.run_target_server:
+					continue
+				for acior_c in acior_s.root:
+					if acior_c is InstalledCard:
+						acior_pool.append(acior_c)
+			if acior_pool.is_empty():
+				ctx.send_log("Pinhole Threading: no card in the root of another server to access.")
+				return
+			var acior_chosen: InstalledCard = acior_pool[0] as InstalledCard
+			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_access_target"):
+				var acior_pick: Variant = await ctx.runner_decision_maker.choose_access_target(acior_pool, ctx)
+				if acior_pick is InstalledCard and acior_pool.has(acior_pick):
+					acior_chosen = acior_pick as InstalledCard
+			var acior_rsm: Object = ctx.get_meta("run_state_machine") if ctx.has_meta("run_state_machine") else null
+			if acior_rsm == null:
+				push_error("access_card_in_other_root: no run_state_machine on ctx")
+				return
+			var acior_rec: CardRecord = acior_chosen.card_record
+			if params.get("protect_agendas", true) and acior_rec != null and acior_rec.is_agenda() \
+					and acior_rec.id not in ctx.runner_steal_trash_blocked_card_ids:
+				ctx.runner_steal_trash_blocked_card_ids.append(acior_rec.id)
+			var acior_srv_obj: Server = ctx.get_server(acior_chosen.server_id)
+			ctx.send_log("Pinhole Threading: %s accesses a card in the root of %s instead of breaching." % [
+				ctx.runner_name(), acior_srv_obj.display_name() if acior_srv_obj != null else acior_chosen.server_id])
+			await acior_rsm._access_card(acior_chosen)
 
 		"run_with_breach_redirect":
 			# Beatriz Friere Gonzalez / Eru Ayase-Pessoa (TAI):
@@ -6558,28 +6631,6 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				if rmr_target.card_record != null:
 					ctx.runner_discard.append(rmr_target.card_record)
 				ctx.send_log("Biawak: %s trashed %s." % [ctx.runner_name(), rmr_target.display_name()])
-
-		# ── Generic: trash 1 installed program (runner chooses, no opt-out) ────────
-
-		"trash_runner_program":
-			# Runner must trash 1 installed program of their choice.  No payment option.
-			# If no programs are installed, the effect does nothing.
-			# Used by: Lycian Multi-Munition sentry subroutine.
-			var trp_programs: Array = ctx.runner_rig.filter(
-				func(c: InstalledCard): return c.card_record != null and c.card_record.card_type == "program"
-			)
-			if trp_programs.is_empty():
-				ctx.send_log("%s has no installed programs — subroutine has no effect." % ctx.runner_name())
-				return
-			var trp_target: InstalledCard = null
-			if ctx.runner_decision_maker != null and ctx.runner_decision_maker.has_method("choose_trash_from_rig"):
-				trp_target = await ctx.runner_decision_maker.choose_trash_from_rig(trp_programs, ctx)
-			if trp_target == null:
-				trp_target = trp_programs[0] as InstalledCard
-			_trash_installed_card(trp_target, ctx)
-			if trp_target.card_record != null:
-				ctx.runner_discard.append(trp_target.card_record)
-			ctx.send_log("%s trashes %s." % [ctx.runner_name(), trp_target.display_name()])
 
 		# ── Tyr: trash 1 installed Runner card (Corp's choice), Corp gains credits ──
 
@@ -17052,6 +17103,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		_:
 			push_error("AbilityInterpreter: unknown effect type '%s'" % etype)
+			unknown_types["effect:" + etype] = int(unknown_types.get("effect:" + etype, 0)) + 1
 
 
 # ── Effect helpers ────────────────────────────────────────────────────────────

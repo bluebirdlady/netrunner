@@ -552,6 +552,68 @@ checked by a web-fetch agent) changed the shape of this step: only some of these
 - Make an unknown condition an error in the test suite instead of silently false.
 - This is the largest step in Phase 3: split it into one commit per card family.
 
+**Scope found.** The checker finds more than the audit's 33. Besides effect and condition
+types with no match arm, it counts passive-modifier types and top-level ability keys
+(trigger names such as `corp_turn_begin`) that no script ever reads, because those fail
+the same way: the card silently does nothing. Five top-level keys are card data the engine
+gets from the card's text or subtypes (`advanceable`, `region`, `is_console`,
+`singleton_deck`, `cross_faction_agendas_allowed`); `AbilityRegistry.DATA_ONLY_KEYS` lists
+them and the checker skips them. Before 3.3a there were 64 gaps across about 50 cards.
+
+#### 3.3a Checker, and the cards in the tuner decks — done
+
+- `AbilityRegistry.unhandled_types()` reads the interpreter's two dispatchers and every
+  non-test script, and returns each unhandled effect, condition, modifier and key with the
+  cards that use it. A debug build warns with the count at load. RulesTest 42 holds the
+  remaining gaps in `KNOWN_UNHANDLED` and fails on a new gap or on an entry that has become
+  handled, so the list can only shrink.
+- `AbilityInterpreter.unknown_types` records every type that reaches a dispatcher's
+  fallback; the headless runner prints them and fails (RulesTest 43). None were hit.
+- **Stavka, SDS Drone Deployment:** their program trash used a type with no handler; now
+  the existing `trash_runner_installed` with a program filter, so the Corp chooses.
+- **SDS Drone Deployment:** the steal cost (trash 1 installed program) was never read. The
+  steal path now applies it: the Runner chooses the program, and with none installed the
+  agenda can't be stolen.
+- **Lycian Multi-Munition:** the barrier subroutine's `end_the_run` had no handler, so it
+  never ended the run; now `end_run`. The sentry subroutine let the *Runner* choose which
+  program to trash; the Corp chooses now, as for any Corp subroutine. The Runner-choice
+  `trash_runner_program` effect had no other user and is removed.
+- **Pinhole Threading:** implemented. The Runner runs any server; on success the breach is
+  replaced (through the Stargate mechanism) by access to 1 card in the root of another
+  server, and an agenda accessed this way can't be stolen or trashed. The AI still picks
+  the first server and the first card (Phase 5).
+- **Keiko, Marrow, Rotary:** `runner_mu_bonus` renamed to `mu_bonus`, so the MU counts.
+- **Carnivore:** already handled in `RunStateMachine._access_card` (by card id, through
+  `choose_carnivore`); its unread `access_interrupt` entry is removed and the note says where
+  the ability lives. The Runner AI never uses it (`choose_carnivore` returns false; step 5.4).
+- **Tests:** RulesTest 42–47. Suite: 374 passed, 0 failed, 4 known failures, and no unknown
+  types hit. Self-play: 50 baseline-seeded games, 0 script errors;
+  same winner as the baseline in 45 of 50. Four matchups are unchanged; Ob vs Loup moved
+  from 30% to 40% Corp wins (7/10 same winner), which is within chance at 10 games.
+
+#### 3.3b Ice and breaker abilities
+
+Afterimage, Arruaceiras Crew, Malandragem, Physarum Entangler, Stick and Poke, Wake Implant
+v2A-JRJ, Thunderbolt Armaments, Backstitching, Mestnichestvo, Vasilisa, Lobisomem,
+Hyperbaric, Ansel 2.0's click break (`bioroid_break_clicks`), and `interface_boost` on
+Begemot, Revolver and Cat's Cradle. Several are already handled for a human Runner in
+`RunScene.gd` but not on the engine path the AI uses; move that logic into the engine.
+
+#### 3.3c Corp cards
+
+Lethe, Let Them Dream, Tocsin, Cohort Guidance Program, Remastered Edition, The Holo Man,
+Eminent Domain, Nuvem SA, Environmental Testing, Drafter, Adrian Seis, Distributed Tracing,
+Behold, and `corp_turn_begin` (Bladderwort, Refuge Campaign, Ubiquitous Vig, Envelopment),
+which should probably be the existing `corp_turn_start`.
+
+#### 3.3d Remaining Runner cards
+
+Keiko's companion credit, Marrow's install damage and sabotage (`self_is_installed`),
+Avgustina Ivanovskaya, Daeg, Svyatogor Excavator, Trickster Taka, Curupira, Debbie
+"Downtown" Moreira, Living Mural, The Wizard's Chest and Prepaid VoicePAD. Check each
+trigger key against what the engine fires: Marrow's install damage sits under `on_rez`,
+which may not fire for Runner hardware.
+
 ### 3.4 Missing await on the Corp discard (G4)
 
 - Add `await` at `TurnManager.gd:267`, so with a human Corp the Runner's turn can't start before
@@ -819,7 +881,11 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.1 | G1 Big Deal / Regenesis | done |
 | 3.1b | Remaining effects that score on their own | done |
 | 3.2 | G2 identity keys | done |
-| 3.3 | G3 missing handlers | |
+| 3.3 | G3 missing handlers | in progress |
+| 3.3a | Checker + tuner-deck cards | done |
+| 3.3b | Ice and breaker abilities | |
+| 3.3c | Corp cards | |
+| 3.3d | Remaining Runner cards | |
 | 3.4 | G4 discard await | |
 | 3.5 | G9 undeclared signals | |
 | 3.5b | Runner AI `choose_modes` type | done |

@@ -43,6 +43,10 @@ func load_from_file(path: String) -> bool:
 		if not orphans.is_empty():
 			push_warning("AbilityRegistry: %d definition(s) match no card id and will never load: %s" % [
 				orphans.size(), ", ".join(orphans)])
+	if OS.is_debug_build():
+		var gaps: Dictionary = unhandled_types()
+		if not gaps.is_empty():
+			push_warning("AbilityRegistry: %d effect/condition/modifier types or ability keys have no handler (see RulesTest's known-gap list)" % gaps.size())
 	return true
 
 
@@ -76,6 +80,118 @@ func _collect_flip_targets(node: Variant, out: Dictionary) -> void:
 	elif node is Array:
 		for v in node as Array:
 			_collect_flip_targets(v, out)
+
+
+# ── Unhandled types (plan step 3.3) ───────────────────────────────────────────
+# Typed objects are effects when they sit under one of these keys, conditions
+# under the next ones; passive_modifiers types are read by GameContext and others.
+const _EFFECT_PARENTS := ["effects", "on_success", "on_flip", "on_mismatch", "on_match", "effect"]
+const _CONDITION_PARENTS := ["condition", "conditions", "bonus_condition"]
+
+# Top-level keys that are card data rather than abilities, so no script needs to
+# read them: the engine gets the same facts from the card's text or subtypes.
+const DATA_ONLY_KEYS := {
+	"advanceable": "InstalledCard.can_be_advanced() reads the card text",
+	"region": "region subtype on the card",
+	"is_console": "console subtype on the card",
+	"singleton_deck": "deck-building rule, not a game ability",
+	"cross_faction_agendas_allowed": "deck-building rule, not a game ability",
+}
+
+# Every effect type, condition type, passive-modifier type and top-level key in
+# the loaded definitions that no script handles, as "kind:name" -> [card ids].
+# Kinds: effect (no arm in AbilityInterpreter._execute_effect), condition (no arm
+# in _evaluate_condition), modifier and key (never named in any script). Reads the
+# scripts' source text, so it returns {} where the .gd files are not present.
+func unhandled_types() -> Dictionary:
+	var interp_src := _read_text("res://Scripts/Engine/AbilityInterpreter.gd")
+	if interp_src == "":
+		return {}
+	var effect_arms: Dictionary = _match_arms(interp_src, "func _execute_effect(")
+	var cond_arms: Dictionary = _match_arms(interp_src, "func _evaluate_condition(")
+	var literals: Dictionary = {}
+	for dir in ["res://Scripts", "res://Data"]:
+		_collect_script_literals(dir, literals)
+	var found: Dictionary = {}
+	for key in _abilities.keys():
+		var card_id: String = key as String
+		var def: Variant = _abilities[key]
+		if card_id.begins_with("_") or not def is Dictionary:
+			continue
+		for top in (def as Dictionary).keys():
+			var top_key: String = top as String
+			if not top_key.begins_with("_") and not literals.has(top_key) and not DATA_ONLY_KEYS.has(top_key):
+				_add_unhandled(found, "key:" + top_key, card_id)
+		_walk_types(def, "", card_id, found, effect_arms, cond_arms, literals)
+	return found
+
+
+func _walk_types(node: Variant, parent: String, card_id: String, found: Dictionary,
+		effect_arms: Dictionary, cond_arms: Dictionary, literals: Dictionary) -> void:
+	if node is Dictionary:
+		var d := node as Dictionary
+		var t: Variant = d.get("type")
+		if t is String:
+			if parent in _EFFECT_PARENTS and not effect_arms.has(t):
+				_add_unhandled(found, "effect:" + t, card_id)
+			elif parent in _CONDITION_PARENTS and not cond_arms.has(t):
+				_add_unhandled(found, "condition:" + t, card_id)
+			elif parent == "passive_modifiers" and not literals.has(t):
+				_add_unhandled(found, "modifier:" + t, card_id)
+		for k in d.keys():
+			_walk_types(d[k], str(k), card_id, found, effect_arms, cond_arms, literals)
+	elif node is Array:
+		for v in node as Array:
+			_walk_types(v, parent, card_id, found, effect_arms, cond_arms, literals)
+
+
+func _add_unhandled(found: Dictionary, what: String, card_id: String) -> void:
+	if not found.has(what):
+		found[what] = []
+	if not (found[what] as Array).has(card_id):
+		(found[what] as Array).append(card_id)
+
+
+# The quoted names on the match arms of the function whose header starts with
+# func_header (arms are indented two tabs, as in the interpreter's dispatchers).
+func _match_arms(src: String, func_header: String) -> Dictionary:
+	var arms: Dictionary = {}
+	var start := src.find(func_header)
+	if start < 0:
+		return arms
+	var end := src.find("\nfunc ", start + 1)
+	if end < 0:
+		end = src.length()
+	var arm_re := RegEx.new()
+	arm_re.compile("(?m)^\\t\\t(\"[^\"\\n]+\"(?:\\s*,\\s*\"[^\"\\n]+\")*)\\s*:")
+	var name_re := RegEx.new()
+	name_re.compile("\"([^\"]+)\"")
+	for m in arm_re.search_all(src.substr(start, end - start)):
+		for n in name_re.search_all(m.get_string(1)):
+			arms[n.get_string(1)] = true
+	return arms
+
+
+func _collect_script_literals(dir_path: String, out: Dictionary) -> void:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return
+	var lit_re := RegEx.new()
+	lit_re.compile("\"([A-Za-z0-9_]+)\"")
+	for sub in dir.get_directories():
+		if sub != "Tests":
+			_collect_script_literals(dir_path.path_join(sub), out)
+	for f in dir.get_files():
+		if f.ends_with(".gd"):
+			for m in lit_re.search_all(_read_text(dir_path.path_join(f))):
+				out[m.get_string(1)] = true
+
+
+func _read_text(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f.get_as_text() if f != null else ""
 
 
 # ── Lookups ───────────────────────────────────────────────────────────────────

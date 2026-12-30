@@ -43,6 +43,14 @@ extends Control
 #  39. Loup: first breach trash each turn gives 1 credit and 1 card; any breach trash sets the flag
 #  40. Zahya: once per turn, 1 credit per access on HQ or R&D; Archives and empty breaches don't use it
 #  41. M.I.C. has its third subroutine, End the run
+#  42. Every effect/condition/modifier type and ability key has a handler, apart from the
+#      known gaps below, which must shrink as plan step 3.3 proceeds (no stale entries)
+#  43. An unknown effect or condition type is recorded, so the headless runner fails on it
+#  44. Stavka, SDS Drone Deployment and Lycian: the Corp chooses the program to trash;
+#      Lycian's barrier subroutine ends the run
+#  45. SDS Drone Deployment: stealing costs 1 installed program; none installed, no steal
+#  46. Pinhole Threading: substitute access to another server's root; agendas protected
+#  47. Keiko, Marrow and Rotary give their MU bonus
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -113,6 +121,12 @@ func _on_run_pressed() -> void:
 	await _test_loup_first_trash()
 	await _test_zahya_per_access()
 	_test_mic_has_etr()
+	_test_no_unhandled_types()
+	await _test_unknown_types_recorded()
+	await _test_corp_chooses_program_to_trash()
+	await _test_sds_steal_costs_program()
+	await _test_pinhole_threading()
+	_test_console_mu_bonus()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -895,6 +909,252 @@ func _test_mic_has_etr() -> void:
 	var last_types: Array = ((subs[2] as Dictionary).get("effects", []) as Array).map(
 		func(e: Dictionary) -> String: return e.get("type", ""))
 	_expect_eq("third ends the run", last_types, ["end_run"])
+	_log("")
+
+
+# Effect/condition/modifier types and ability keys with no handler yet (plan step 3.3).
+# Test 42 fails on a gap missing from this list and on an entry that is now handled.
+const KNOWN_UNHANDLED := [
+	"condition:breach_target_is",
+	"condition:encountered_ice_is_sentry",
+	"condition:encountered_ice_str_lte",
+	"condition:first_time_this_turn",
+	"condition:host_is_non_barrier",
+	"condition:ice_has_subtype_any",
+	"condition:installed_card_type_is",
+	"condition:not_triggered_this_turn_for_card",
+	"condition:self_has_counter_gte",
+	"condition:self_is_installed",
+	"effect:add_counters_to_self",
+	"effect:add_subroutine_to_current_ice",
+	"effect:add_subroutine_to_ice_this_run",
+	"effect:bypass_current_ice_flag",
+	"effect:bypass_if_ice_strength_lte",
+	"effect:bypass_rfg_self_any_ice",
+	"effect:choice_take_tag_or_trash_self",
+	"effect:corp_move_archives_card_to_rd",
+	"effect:end_run_unless_runner_trashes_installed",
+	"effect:flip_archives_card_faceup",
+	"effect:grant_ice_strength_bonus_this_run",
+	"effect:install_from_archives_or_hq_free",
+	"effect:install_rez_from_hq_with_discount",
+	"effect:look_at_rd_top_may_trash",
+	"effect:may_remove_counters_for_additional_access",
+	"effect:move_archives_card_to_hq",
+	"effect:move_self_to_another_server_root_optional",
+	"effect:physarum_bypass_host_ice",
+	"effect:place_advancement_counter_on_installed",
+	"effect:place_advancement_counters_conditional",
+	"effect:reduce_stolen_agenda_points",
+	"effect:return_runner_installed_to_grip",
+	"effect:search_any_zone_for_agenda_add_to_hq_or_rd_bottom",
+	"effect:search_rd_by_subtypes_add_to_hq",
+	"effect:search_top_of_stack_install_by_type",
+	"effect:trash_encountered_ice",
+	"effect:weaken_encountered_ice",
+	"key:add_counter_ability",
+	"key:additional_cost_spend_click",
+	"key:bioroid_break_clicks",
+	"key:corp_turn_begin",
+	"key:expendable_action",
+	"key:first_ice_encounter_per_turn",
+	"key:hq_reveal_action",
+	"key:interface_boost",
+	"key:must_reveal",
+	"key:on_bypass_or_fully_broken",
+	"key:on_companion_install_or_spend",
+	"key:on_corp_trashes_from_rd",
+	"key:on_encounter_ice",
+	"key:on_expendable_action_resolved",
+	"key:on_operation_resolved",
+	"key:on_rez_ice_during_run",
+	"key:on_steal_agenda",
+	"key:strength_per_counter",
+	"key:trash_ability",
+	"modifier:runner_event_recurring_credits",
+]
+
+
+func _test_no_unhandled_types() -> void:
+	_log("[b]Test 42[/b] — every type and ability key has a handler (apart from known gaps)")
+	var gaps: Dictionary = _ability_registry.unhandled_types()
+	if gaps.is_empty():
+		_log("  (skipped: script sources not readable)")
+		return
+	var new_gaps: Array = []
+	for what in gaps.keys():
+		if not KNOWN_UNHANDLED.has(what):
+			new_gaps.append("%s (%s)" % [what, ", ".join(gaps[what])])
+	new_gaps.sort()
+	var stale: Array = []
+	for what in KNOWN_UNHANDLED:
+		if not gaps.has(what):
+			stale.append(what)
+	_expect_eq("gaps not in the known list", new_gaps, [])
+	_expect_eq("known-list entries now handled (remove them)", stale, [])
+	_log("  %d known gaps remain" % gaps.size())
+	_log("")
+
+
+func _test_unknown_types_recorded() -> void:
+	_log("[b]Test 43[/b] — unknown effect and condition types are recorded")
+	var ctx := _make_ctx()
+	var interp := tm_interpreter(ctx)
+	var before: Dictionary = AbilityInterpreter.unknown_types.duplicate()
+	await interp.execute_trigger({"effects": [{"type": "test_no_such_effect"}]}, ctx)
+	await interp.execute_trigger({"effects": [{"type": "gain_credits",
+		"params": {"subject": "corp", "amount": 1},
+		"condition": {"type": "test_no_such_condition"}}]}, ctx)
+	_expect_eq("effect recorded", AbilityInterpreter.unknown_types.has("effect:test_no_such_effect"), true)
+	_expect_eq("condition recorded", AbilityInterpreter.unknown_types.has("condition:test_no_such_condition"), true)
+	_expect_eq("unknown condition counts as false", ctx.corp_credits, 5)
+	# Leave the record as it was, so the runner only fails on real unknown types.
+	AbilityInterpreter.unknown_types.clear()
+	AbilityInterpreter.unknown_types.merge(before)
+	_log("")
+
+
+class _StubCorpPicksLast extends RefCounted:
+	func choose_target(pool: Array, _opts: Dictionary = {}) -> Variant:
+		return pool[pool.size() - 1]
+
+
+class _StubRunnerPicksLastProgram extends RefCounted:
+	func choose_trash_from_rig(candidates: Array, _ctx: GameContext) -> InstalledCard:
+		return candidates[candidates.size() - 1]
+
+
+func _rig_with_programs(ctx: GameContext) -> Array:
+	var cards: Array = []
+	for spec in [["res_a", "resource"], ["prog_a", "program"], ["prog_b", "program"]]:
+		var rec := _plain_card(spec[0], spec[1])
+		rec.side = "runner"
+		var c := InstalledCard.make_runtime_instance(rec, "", "rig", true)
+		ctx.runner_rig.append(c)
+		cards.append(c)
+	return cards
+
+
+func _test_corp_chooses_program_to_trash() -> void:
+	_log("[b]Test 44[/b] — the Corp chooses which program Stavka, SDS and Lycian trash")
+	var defs: Dictionary = _ability_registry._abilities
+	var cases := {
+		"stavka sub 1": (defs["stavka"]["subroutines"][0] as Dictionary)["effects"],
+		"sds on score": (defs["sds_drone_deployment"]["on_score"] as Dictionary)["effects"],
+		"lycian sentry sub": (defs["lycian_multi_munition"]["subroutines"][1] as Dictionary)["effects"],
+	}
+	for label in cases.keys():
+		var ctx := _make_ctx()
+		ctx.corp_decision_maker = _StubCorpPicksLast.new()
+		var rig: Array = _rig_with_programs(ctx)
+		await tm_interpreter(ctx).execute_trigger({"effects": cases[label]}, ctx)
+		_expect_eq("%s: Corp's pick (prog_b) trashed" % label, ctx.runner_rig.has(rig[2]), false)
+		_expect_eq("%s: other program and resource stay" % label,
+			ctx.runner_rig.has(rig[0]) and ctx.runner_rig.has(rig[1]), true)
+	var ctx2 := _make_ctx()
+	ctx2.run_active = true
+	await tm_interpreter(ctx2).execute_trigger(
+		{"effects": (defs["lycian_multi_munition"]["subroutines"][2] as Dictionary)["effects"]}, ctx2)
+	_expect_eq("lycian barrier sub: run ended", ctx2.run_ended, true)
+	_expect_eq("lycian barrier sub: Corp +1 credit", ctx2.corp_credits, 6)
+	_log("")
+
+
+func _test_sds_steal_costs_program() -> void:
+	_log("[b]Test 45[/b] — SDS Drone Deployment: steal costs 1 installed program")
+	var empty := _make_ctx()
+	var m1 := RunStateMachine.new(empty, _ability_registry)
+	await m1._steal_agenda(_agenda("sds_drone_deployment", 2))
+	_expect_eq("no program: not stolen", empty.runner_score_area.size(), 0)
+
+	var ctx := _make_ctx()
+	ctx.runner_decision_maker = _StubRunnerPicksLastProgram.new()
+	var rig: Array = _rig_with_programs(ctx)
+	var m2 := RunStateMachine.new(ctx, _ability_registry)
+	await m2._steal_agenda(_agenda("sds_drone_deployment", 2))
+	_expect_eq("with programs: stolen", ctx.runner_score_area.size(), 1)
+	_expect_eq("Runner's pick (prog_b) trashed and in the heap",
+		not ctx.runner_rig.has(rig[2]) and ctx.runner_discard.has((rig[2] as InstalledCard).card_record), true)
+	_expect_eq("other cards stay", ctx.runner_rig.has(rig[0]) and ctx.runner_rig.has(rig[1]), true)
+	_log("")
+
+
+class _StubRSMFiresSuccess extends RefCounted:
+	var ctx: GameContext
+	var interp: AbilityInterpreter
+	var ran: String = ""
+	func execute(server_id: String) -> void:
+		ran = server_id
+		ctx.run_target_server = server_id
+		await ctx.notify_event("successful_run", {"server_id": server_id}, interp)
+
+
+class _StubRunnerAccessesAndTrashes extends RefCounted:
+	var pick: InstalledCard
+	func choose_server(allowed: Array, _ctx: GameContext) -> String:
+		return allowed[0]
+	func choose_access_target(_candidates: Array, _ctx: GameContext) -> Variant:
+		return pick
+	func choose_trash(_card: CardRecord, _ctx: GameContext) -> bool:
+		return true
+
+
+func _test_pinhole_threading() -> void:
+	_log("[b]Test 46[/b] — Pinhole Threading")
+	# 1. The event runs the chosen server and, on success, replaces the breach.
+	var ctx := _make_ctx()
+	var interp := tm_interpreter(ctx)
+	var rsm := _StubRSMFiresSuccess.new()
+	rsm.ctx = ctx
+	rsm.interp = interp
+	ctx.set_meta("run_state_machine", rsm)
+	ctx.runner_decision_maker = _StubRunnerAccessesAndTrashes.new()
+	await interp.execute_trigger(_ability_registry._abilities["pinhole_threading"]["on_play"], ctx)
+	var sub: Array = ctx.run_modifiers.get("substitute_breach_effect", []) as Array
+	_expect_eq("ran the chosen server", rsm.ran, "hq")
+	_expect_eq("breach replaced by the other-root access",
+		sub.size() == 1 and (sub[0] as Dictionary).get("type") == "access_card_in_other_root", true)
+	_expect_eq("agendas protected", sub.size() == 1 and (sub[0] as Dictionary)["params"]["protect_agendas"], true)
+
+	# 2. The substitute access: an agenda cannot be stolen; another card can be trashed.
+	for kind in ["agenda", "asset"]:
+		var c2 := _make_ctx()
+		var machine := RunStateMachine.new(c2, _ability_registry)
+		c2.set_meta("run_state_machine", machine)
+		c2.run_target_server = "hq"
+		var rec: CardRecord = _agenda("pin_agenda", 2) if kind == "agenda" else _plain_card("pin_asset", "asset")
+		rec.trash_cost = 1 if kind == "asset" else -1
+		var target := InstalledCard.make_runtime_instance(rec, "remote_0", "root", false)
+		var remote := Server.make("remote_0")
+		remote.root.append(target)
+		c2.servers["remote_0"] = remote
+		var hq_upgrade := InstalledCard.make_runtime_instance(_plain_card("hq_up", "upgrade"), "hq", "root", false)
+		(c2.servers["hq"] as Server).root.append(hq_upgrade)
+		var runner := _StubRunnerAccessesAndTrashes.new()
+		runner.pick = target
+		c2.runner_decision_maker = runner
+		await tm_interpreter(c2).execute_trigger({"effects": [{"type": "access_card_in_other_root",
+			"params": {"protect_agendas": true}}]}, c2)
+		if kind == "agenda":
+			_expect_eq("agenda not stolen", c2.runner_score_area.size(), 0)
+			_expect_eq("agenda still installed", remote.root.has(target), true)
+		else:
+			_expect_eq("asset trashed", remote.root.has(target), false)
+			_expect_eq("asset in Archives", c2.corp_discard.has(rec), true)
+	_log("")
+
+
+func _test_console_mu_bonus() -> void:
+	_log("[b]Test 47[/b] — Keiko, Marrow and Rotary give their MU bonus")
+	for spec in [["keiko", 2], ["marrow", 1], ["rotary", 1]]:
+		var ctx := _make_ctx()
+		var tm := TurnManager.new(ctx, _ability_registry)
+		var rec := _plain_card(spec[0], "hardware")
+		rec.side = "runner"
+		var card := InstalledCard.make_runtime_instance(rec, "", "rig", true)
+		ctx.runner_rig.append(card)
+		tm._register_card_listeners(card)
+		_expect_eq("%s MU bonus" % spec[0], ctx.runner_mu_bonus(), spec[1])
 	_log("")
 
 
