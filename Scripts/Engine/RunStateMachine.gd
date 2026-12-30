@@ -329,6 +329,7 @@ func _phase_encounter_ice(ice_card: InstalledCard) -> void:
 	if ctx.run_modifiers.get("bypass_current_ice", false):
 		ctx.run_modifiers.erase("bypass_current_ice")
 		ctx.send_log("[Bypass] %s is bypassed — subroutines do not fire." % ice_card.display_name())
+		await _fire_ice_self_trigger(ice_card, "on_bypass_or_fully_broken")
 		# Fire bypass event so hardware such as Capybara can respond (derez, etc.)
 		await ctx.notify_event("runner_bypasses_ice",
 			{"ice": ice_card, "card_instance_id": ice_card.runtime_instance_id}, interpreter)
@@ -562,6 +563,7 @@ func _phase_encounter_ice(ice_card: InstalledCard) -> void:
 		if ctx.run_modifiers.get("bypass_current_ice", false):
 			ctx.run_modifiers.erase("bypass_current_ice")
 			ctx.send_log("[Bypass] %s is bypassed — subroutines do not fire." % ice_card.display_name())
+			await _fire_ice_self_trigger(ice_card, "on_bypass_or_fully_broken")
 			await ctx.notify_event("runner_bypasses_ice",
 				{"ice": ice_card, "card_instance_id": ice_card.runtime_instance_id}, interpreter)
 			if ctx.run_ended:
@@ -569,6 +571,20 @@ func _phase_encounter_ice(ice_card: InstalledCard) -> void:
 				return
 			await _phase_movement()
 			return
+
+		# Lethe: "whenever the Runner ... fully breaks this ice". Fully broken means every
+		# subroutine broken (ice with no subroutines can't be fully broken).
+		if not subroutines.is_empty() and ice_card.is_rezzed:
+			var _fully_broken := true
+			for _fb_i in range(subroutines.size()):
+				if not encounter.is_broken(_fb_i):
+					_fully_broken = false
+					break
+			if _fully_broken:
+				await _fire_ice_self_trigger(ice_card, "on_bypass_or_fully_broken")
+				if ctx.run_ended:
+					await _phase_end()
+					return
 
 		# Proprionegation may have fired during the encounter window
 		if _apply_run_position_reset():
@@ -1271,6 +1287,10 @@ func _access_card(card: Variant) -> void:
 		# Raw CardRecord — comes from corp_deck (R&D access) or corp_discard
 		card_record = card as CardRecord
 		card_id     = card_record.id
+		# Behold!: "while the Runner is accessing this asset in R&D, they must reveal it."
+		if ctx.corp_deck.has(card_record) and \
+				ability_registry._abilities.get(card_id, {}).get("must_reveal", false):
+			ctx.send_log("%s reveals %s while accessing it in R&D." % [ctx.runner_name(), card_record.title])
 
 	# Adrian Seis (TAI) — psi mismatch (Corp wins): runner can only access Adrian Seis
 	# itself.  Since Adrian Seis is an upgrade in a server root, its IID is stored; every
@@ -2295,6 +2315,19 @@ func _fire_on_pass_triggers(ice_card: InstalledCard, broken_with_decoder: bool) 
 
 # ── AirbladeX: ice "when encountered" ability firing with interrupt hook ──────
 #
+# Fires one of the ice's own trigger blocks (e.g. Lethe's on_bypass_or_fully_broken)
+# with the ice as the self card.
+func _fire_ice_self_trigger(ice_card: InstalledCard, key: String) -> void:
+	var fist_def: Dictionary = ability_registry._abilities.get(ice_card.card_id, {}).get(key, {}) as Dictionary
+	if fist_def.is_empty():
+		return
+	var fist_saved: Dictionary = ctx.current_event_data
+	ctx.current_event_data = {"card": ice_card, "ice": ice_card,
+		"card_instance_id": ice_card.runtime_instance_id}
+	await interpreter.execute_trigger(fist_def, ctx)
+	ctx.current_event_data = fist_saved
+
+
 # Fires each on_encounter_self ability defined for the encountered ice in order.
 # Before each ability, if the runner has an AirbladeX counter, they are offered
 # the interrupt: spend 1 counter to prevent that specific ability.

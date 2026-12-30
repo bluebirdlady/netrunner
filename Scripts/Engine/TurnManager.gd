@@ -113,6 +113,7 @@ func _corp_turn() -> void:
 	if corp_bonus > 0:
 		ctx.send_log("%s gets +%d click(s) this turn (deferred bonus)." % [ctx.corp_name(), corp_bonus])
 	ctx.corp_installed_this_turn = []   # reset for Seamless Launch restriction
+	ctx.corp_installed_from_hq_this_turn = 0
 	ctx.corp_first_remote_install_triggered_this_turn = false   # reset for A Teia: IP Recovery
 	ctx.a_teia_free_installed_instance_ids = []                 # reset for A Teia: IP Recovery
 	ctx.corp_gained_advance_credits_this_turn = false   # reset for Built to Last
@@ -925,6 +926,8 @@ func _do_use_hq_card(player: String, action: GameAction) -> void:
 		ctx.current_event_data = {"card_id": uhc_card_id, "card_instance_id": uhc_card_id}
 		await interpreter.execute_trigger({"effects": uhc_effects}, ctx)
 		ctx.current_event_data = {}
+	# Nuvem SA: "whenever you finish resolving ... an action on an expendable card".
+	await ctx.notify_event("corp_expendable_action_resolved", {"card_id": uhc_card_id}, interpreter)
 
 
 func _do_gain_credits(player: String) -> void:
@@ -1322,6 +1325,7 @@ func _do_install(player: String, action: GameAction) -> void:
 	# Track Corp installs this turn for Seamless Launch restriction
 	if player == "corp":
 		ctx.corp_installed_this_turn.append(record.id)
+		ctx.corp_installed_from_hq_this_turn += 1
 
 	# Fire corp_installs_in_root for Lago Paranoá Shelter and similar triggers.
 	# Fires whenever the Corp places a card in the root zone of any server (not ice).
@@ -2446,6 +2450,7 @@ func _register_identity_listeners(instance_id: String, card_id: String) -> void:
 					"before_breach", "runner_trashes_during_breach", "runner_installs_virus",
 					"on_advance", "breach_complete", "run_start", "runner_takes_tags",
 					"corp_plays_operation", "corp_rezzes_ice", "corp_rezzes_card",
+					"corp_expendable_action_resolved", "corp_trashes_from_rd",
 					"runner_discards_to_hand_limit", "corp_discard_phase_ends",
 					"runner_discard_phase_ends",
 					"tag_removed", "corp_gains_credits_via_ability",

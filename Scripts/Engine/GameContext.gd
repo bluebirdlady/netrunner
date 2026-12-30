@@ -40,6 +40,8 @@ var runner_rfg: Array = []   # Array[CardRecord]
 var corp_discard_facedown: Dictionary = {}
 # Instance IDs of cards the Corp installed this turn (for Seamless Launch restriction)
 var corp_installed_this_turn: Array = []
+# Cards the Corp installed from HQ this turn (The Holo Man). Reset each Corp turn.
+var corp_installed_from_hq_this_turn: int = 0
 # Card IDs of cards the Runner installed this turn (for The Class Act trigger).
 var runner_installed_this_turn: Array = []
 # A Teia: IP Recovery — tracks whether the first remote install this turn has fired.
@@ -1074,6 +1076,12 @@ func runner_agenda_points() -> int:
 				# Megaprix Qualifier: worth 1 more agenda point while it has a hosted agenda counter.
 				elif record.id == "megaprix_qualifier" and ic.get_counter("agenda") > 0:
 					pts += 1
+		# Let Them Dream: "while this agenda is in the Runner's score area, it is worth
+		# 1 less agenda point" (runner_score_area_points_modifier in abilities.json).
+		if has_meta("ability_registry"):
+			var rsapm_def: Dictionary = (get_meta("ability_registry") as AbilityRegistry)._abilities.get(
+				record.id, {}) as Dictionary
+			pts += int(rsapm_def.get("runner_score_area_points_modifier", 0))
 		total += pts
 	# Nightmare Archive (Parhelion): each copy in the Runner's score area is worth -1 point.
 	total -= runner_nightmare_archive_count

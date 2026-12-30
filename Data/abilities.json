@@ -6288,7 +6288,7 @@
 		"_note": "Criminal companion/virtual resource VP8. Cost 0. First time each turn you encounter ice, that ice gains a subroutine '[sub] Do 1 net damage. The Runner draws 1 card.' placed before its other subroutines for that encounter. Implemented in EncounterState.make by card id (once per turn, the first encounter gains the subroutine before the others)."
 	},
 	"lethe": {
-		"_note": "Corp ice VP51. Sentry-Observer str 6. Whenever runner bypasses or fully breaks: give runner 1 tag. Sub1: corp may move 1 Archives card to top or bottom of R&D. Sub2: add 1 installed runner card to grip.",
+		"_note": "Corp ice VP51. Sentry-Observer str 6. Whenever runner bypasses or fully breaks: give runner 1 tag. Sub1: corp may move 1 Archives card to top or bottom of R&D. Sub2: add 1 installed runner card to grip. on_bypass_or_fully_broken fires from RunStateMachine._fire_ice_self_trigger.",
 		"on_bypass_or_fully_broken": {
 			"effects": [
 				{
@@ -6313,8 +6313,7 @@
 				"label": "Add 1 installed Runner card to the grip.",
 				"effects": [
 					{
-						"type": "return_runner_installed_to_grip",
-						"params": {}
+						"type": "add_installed_runner_card_to_grip"
 					}
 				]
 			}
@@ -6322,34 +6321,6 @@
 	},
 	"tocsin": {
 		"_note": "Corp ice VP60. Code Gate-Expendable str 5. HQ action: [click], 1cr, reveal and trash self from HQ: search R&D for up to 1 barrier + 1 sentry, reveal, add to HQ. Subs: runner loses 2cr; ETR; ETR.",
-		"hq_reveal_action": {
-			"cost_clicks": 1,
-			"cost_credits": 1,
-			"label": "[click], 1[credit], reveal and trash: Search R&D for up to 1 barrier and 1 sentry. Add to HQ.",
-			"effects": [
-				{
-					"type": "search_rd_by_subtypes_add_to_hq",
-					"params": {
-						"subtypes": [
-							"barrier"
-						],
-						"max_count": 1
-					}
-				},
-				{
-					"type": "search_rd_by_subtypes_add_to_hq",
-					"params": {
-						"subtypes": [
-							"sentry"
-						],
-						"max_count": 1
-					}
-				},
-				{
-					"type": "self_trash"
-				}
-			]
-		},
 		"subroutines": [
 			{
 				"label": "The Runner loses 2[credit].",
@@ -6379,7 +6350,22 @@
 					}
 				]
 			}
-		]
+		],
+		"hq_click_ability": {
+			"credit_cost": 1,
+			"label": "[click], 1[credit], reveal and trash: Search R&D for up to 1 barrier and up to 1 sentry. Add them to HQ.",
+			"effects": [
+				{
+					"type": "search_rd_by_subtypes_add_to_hq",
+					"params": {
+						"subtypes_each": [
+							"barrier",
+							"sentry"
+						]
+					}
+				}
+			]
+		}
 	},
 	"let_them_dream": {
 		"_note": "Corp agenda VP66. 4/2. On score: search HQ, R&D, or Archives for 1 agenda, reveal, add to HQ or bottom of R&D. While in runner's score area: worth 1 less agenda point (stolen: effectively 4/1).",
@@ -6387,20 +6373,13 @@
 			"effects": [
 				{
 					"type": "search_any_zone_for_agenda_add_to_hq_or_rd_bottom",
-					"params": {}
-				}
-			]
-		},
-		"on_steal": {
-			"effects": [
-				{
-					"type": "reduce_stolen_agenda_points",
 					"params": {
-						"amount": 1
+						"optional": true
 					}
 				}
 			]
-		}
+		},
+		"runner_score_area_points_modifier": -1
 	},
 	"_rwr_marker": "___ Rebellion Without Rehearsal ___",
 	"active_policing": {
@@ -6581,32 +6560,34 @@
 			"effects": [
 				{
 					"type": "may_spend_counter_for_choice",
-					"counter": "power",
-					"choices": [
-						{
-							"label": "Draw 1 card",
-							"effects": [
-								{
-									"type": "draw_cards",
-									"params": {
-										"subject": "runner",
-										"amount": 1
+					"params": {
+						"counter": "power",
+						"choices": [
+							{
+								"label": "Draw 1 card",
+								"effects": [
+									{
+										"type": "draw_cards",
+										"params": {
+											"subject": "runner",
+											"amount": 1
+										}
 									}
-								}
-							]
-						},
-						{
-							"label": "Remove 1 tag",
-							"effects": [
-								{
-									"type": "remove_tags",
-									"params": {
-										"amount": 1
+								]
+							},
+							{
+								"label": "Remove 1 tag",
+								"effects": [
+									{
+										"type": "remove_tags",
+										"params": {
+											"amount": 1
+										}
 									}
-								}
-							]
-						}
-					]
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -6947,7 +6928,7 @@
 		}
 	},
 	"remastered_edition": {
-		"_note": "RWR Corp agenda 4/2 (HB). On score: place 1 agenda counter on this card. Click + hosted agenda counter: place 1 advancement counter on an installed card.",
+		"_note": "RWR Corp agenda 4/2 (HB). On score: place 1 agenda counter on this card. Click + hosted agenda counter: place 1 advancement counter on an installed card. The hosted-agenda-counter ability is modelled as a click action, like Project Yagi-Uda's.",
 		"on_score": {
 			"effects": [
 				{
@@ -6958,12 +6939,20 @@
 			]
 		},
 		"click_action": {
-			"cost_agenda_counter": 1,
+			"condition": {
+				"type": "self_counter_gte",
+				"counter": "agenda",
+				"threshold": 1
+			},
 			"effects": [
 				{
-					"type": "place_advancement_counter_on_installed",
+					"type": "spend_agenda_counter"
+				},
+				{
+					"type": "place_advancement_on_installed",
 					"params": {
-						"chooser": "corp"
+						"any_installed": true,
+						"optional": false
 					}
 				}
 			]
@@ -6989,50 +6978,57 @@
 			"effects": [
 				{
 					"type": "optional_choice",
-					"chooser": "corp",
-					"modes": [
-						{
-							"label": "Trash 1 card from HQ: gain 2[credit] and draw 1 card",
-							"effects": [
-								{
-									"type": "discard_from_corp_hand",
-									"params": {
-										"amount": 1,
-										"chooser": "corp"
+					"params": {
+						"chooser": "corp",
+						"optional": true,
+						"modes": [
+							{
+								"label": "Trash 1 card from HQ: gain 2[credit] and draw 1 card",
+								"effects": [
+									{
+										"type": "discard_from_corp_hand",
+										"params": {
+											"amount": 1,
+											"chooser": "corp"
+										}
+									},
+									{
+										"type": "gain_credits",
+										"params": {
+											"subject": "corp",
+											"amount": 2
+										}
+									},
+									{
+										"type": "draw_cards",
+										"params": {
+											"subject": "corp",
+											"amount": 1
+										}
 									}
-								},
-								{
-									"type": "gain_credits",
-									"params": {
-										"subject": "corp",
-										"amount": 2
+								]
+							},
+							{
+								"label": "Flip 1 facedown Archives card faceup: place 1 advancement counter on an installed card",
+								"effects": [
+									{
+										"type": "flip_archives_card_faceup",
+										"params": {
+											"then": [
+												{
+													"type": "place_advancement_on_installed",
+													"params": {
+														"any_installed": true,
+														"optional": false
+													}
+												}
+											]
+										}
 									}
-								},
-								{
-									"type": "draw_cards",
-									"params": {
-										"subject": "corp",
-										"amount": 1
-									}
-								}
-							]
-						},
-						{
-							"label": "Flip 1 facedown Archives card faceup: place 1 advancement counter on an installed card",
-							"effects": [
-								{
-									"type": "flip_archives_card_faceup",
-									"params": {}
-								},
-								{
-									"type": "place_advancement_counter_on_installed",
-									"params": {
-										"chooser": "corp"
-									}
-								}
-							]
-						}
-					]
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -7224,10 +7220,7 @@
 				"label": "You may add 1 card from Archives to HQ.",
 				"effects": [
 					{
-						"type": "move_archives_card_to_hq",
-						"params": {
-							"optional": true
-						}
+						"type": "fetch_from_archives_to_hq"
 					}
 				]
 			},
@@ -7235,9 +7228,10 @@
 				"label": "You may install 1 card from Archives or HQ, ignoring all costs.",
 				"effects": [
 					{
-						"type": "install_from_archives_or_hq_free",
+						"type": "install_any_from_hq",
 						"params": {
-							"optional": true
+							"optional": true,
+							"also_archives": true
 						}
 					}
 				]
@@ -7306,9 +7300,8 @@
 				}
 			]
 		},
-		"expendable_action": {
-			"cost_clicks": 1,
-			"cost_credits": 1,
+		"hq_click_ability": {
+			"credit_cost": 1,
 			"label": "[click], 1[credit], reveal and trash from HQ: Install and rez 1 card from HQ, paying 5[credit] less.",
 			"effects": [
 				{
@@ -7322,7 +7315,7 @@
 	},
 	"nuvem_sa_law_of_the_land": {
 		"_note": "RWR Corp identity (Weyland). Whenever Corp finishes resolving an operation or an action on an expendable card: look at the top card of R&D, may trash it. First time Corp trashes a card from R&D each turn: gain 2cr.",
-		"on_operation_resolved": {
+		"corp_plays_operation": {
 			"effects": [
 				{
 					"type": "look_at_rd_top_may_trash",
@@ -7330,7 +7323,7 @@
 				}
 			]
 		},
-		"on_expendable_action_resolved": {
+		"corp_expendable_action_resolved": {
 			"effects": [
 				{
 					"type": "look_at_rd_top_may_trash",
@@ -7338,9 +7331,19 @@
 				}
 			]
 		},
-		"on_corp_trashes_from_rd": {
+		"corp_trashes_from_rd": {
 			"condition": {
-				"type": "first_time_this_turn"
+				"type": "and",
+				"conditions": [
+					{
+						"type": "active_player_is",
+						"player": "corp"
+					},
+					{
+						"type": "first_time_this_turn",
+						"key": "nuvem_rd_trash"
+					}
+				]
 			},
 			"effects": [
 				{
@@ -7517,22 +7520,24 @@
 			"effects": [
 				{
 					"type": "may_spend_counter_for_choice",
-					"counter": "power",
-					"click_cost": true,
-					"choices": [
-						{
-							"label": "Gain 2[credit]",
-							"effects": [
-								{
-									"type": "gain_credits",
-									"params": {
-										"subject": "runner",
-										"amount": 2
+					"params": {
+						"counter": "power",
+						"click_cost": true,
+						"choices": [
+							{
+								"label": "Gain 2[credit]",
+								"effects": [
+									{
+										"type": "gain_credits",
+										"params": {
+											"subject": "runner",
+											"amount": 2
+										}
 									}
-								}
-							]
-						}
-					]
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -7569,47 +7574,49 @@
 			"effects": [
 				{
 					"type": "click_trash_for_runner_choice",
-					"choices": [
-						{
-							"label": "[click], trash: Gain 5[credit] and remove 1 tag",
-							"effects": [
-								{
-									"type": "gain_credits",
-									"params": {
-										"subject": "runner",
-										"amount": 5
+					"params": {
+						"choices": [
+							{
+								"label": "[click], trash: Gain 5[credit] and remove 1 tag",
+								"effects": [
+									{
+										"type": "gain_credits",
+										"params": {
+											"subject": "runner",
+											"amount": 5
+										}
+									},
+									{
+										"type": "remove_tags",
+										"params": {
+											"amount": 1
+										}
 									}
-								},
-								{
-									"type": "remove_tags",
-									"params": {
-										"amount": 1
-									}
-								}
-							]
-						},
-						{
-							"label": "[click], trash: Gain 9[credit] and take 1 tag (only if not tagged)",
-							"condition": {
-								"type": "runner_not_tagged"
+								]
 							},
-							"effects": [
-								{
-									"type": "gain_credits",
-									"params": {
-										"subject": "runner",
-										"amount": 9
-									}
+							{
+								"label": "[click], trash: Gain 9[credit] and take 1 tag (only if not tagged)",
+								"condition": {
+									"type": "runner_not_tagged"
 								},
-								{
-									"type": "give_tags",
-									"params": {
-										"amount": 1
+								"effects": [
+									{
+										"type": "gain_credits",
+										"params": {
+											"subject": "runner",
+											"amount": 9
+										}
+									},
+									{
+										"type": "give_tags",
+										"params": {
+											"amount": 1
+										}
 									}
-								}
-							]
-						}
-					]
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -7709,36 +7716,38 @@
 			"effects": [
 				{
 					"type": "optional_choice",
-					"chooser": "runner",
-					"optional": true,
-					"modes": [
-						{
-							"label": "Remove 1 tag",
-							"condition": {
-								"type": "runner_is_tagged"
+					"params": {
+						"chooser": "runner",
+						"optional": true,
+						"modes": [
+							{
+								"label": "Remove 1 tag",
+								"condition": {
+									"type": "runner_is_tagged"
+								},
+								"effects": [
+									{
+										"type": "remove_tags",
+										"params": {
+											"amount": 1
+										}
+									}
+								]
 							},
-							"effects": [
-								{
-									"type": "remove_tags",
-									"params": {
-										"amount": 1
+							{
+								"label": "Gain 2[credit]",
+								"effects": [
+									{
+										"type": "gain_credits",
+										"params": {
+											"subject": "runner",
+											"amount": 2
+										}
 									}
-								}
-							]
-						},
-						{
-							"label": "Gain 2[credit]",
-							"effects": [
-								{
-									"type": "gain_credits",
-									"params": {
-										"subject": "runner",
-										"amount": 2
-									}
-								}
-							]
-						}
-					]
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -8804,7 +8813,10 @@
 		"corp_turn_end": {
 			"effects": [
 				{
-					"type": "move_self_to_another_server_root_optional"
+					"type": "may_move_self_to_server_root",
+					"params": {
+						"optional": true
+					}
 				}
 			]
 		}
@@ -9713,7 +9725,6 @@
 	"distributed_tracing": {
 		"_note": "Parhelion Corp operation (NBN, 1cr). Additional cost: [click]. Play only if Runner stole an agenda last turn. Give Runner 1 tag.",
 		"pre_play_condition": "runner_stole_agenda_last_runner_turn",
-		"additional_cost_spend_click": true,
 		"on_play": {
 			"effects": [
 				{
@@ -9723,7 +9734,8 @@
 					}
 				}
 			]
-		}
+		},
+		"additional_cost_clicks": 1
 	},
 	"hypoxia": {
 		"_note": "Parhelion Corp operation (Jinteki, 0cr). Play only if Runner is tagged. Do 1 core damage. Runner gets -1 allotted click next turn. Remove from game.",
@@ -10728,7 +10740,7 @@
 	},
 	"bladderwort": {
 		"_note": "Midnight Sun Corp asset (Jinteki, cost 2, trash 1). When your turn begins: gain 1[credit]. Then, if you have 4[credit] or fewer, do 1 net damage.",
-		"corp_turn_begin": {
+		"corp_turn_start": {
 			"condition": {
 				"type": "self_is_rezzed"
 			},
@@ -10945,34 +10957,36 @@
 			"effects": [
 				{
 					"type": "click_trash_for_runner_choice",
-					"choices": [
-						{
-							"label": "[click], [trash]: Gain 3[credit].",
-							"effects": [
-								{
-									"type": "gain_credits",
-									"params": {
-										"subject": "runner",
-										"amount": 3
+					"params": {
+						"choices": [
+							{
+								"label": "[click], [trash]: Gain 3[credit].",
+								"effects": [
+									{
+										"type": "gain_credits",
+										"params": {
+											"subject": "runner",
+											"amount": 3
+										}
 									}
-								}
-							]
-						},
-						{
-							"label": "[click], [trash]: Remove 1 tag.",
-							"condition": {
-								"type": "runner_is_tagged"
+								]
 							},
-							"effects": [
-								{
-									"type": "remove_tags",
-									"params": {
-										"amount": 1
+							{
+								"label": "[click], [trash]: Remove 1 tag.",
+								"condition": {
+									"type": "runner_is_tagged"
+								},
+								"effects": [
+									{
+										"type": "remove_tags",
+										"params": {
+											"amount": 1
+										}
 									}
-								}
-							]
-						}
-					]
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -11016,7 +11030,7 @@
 	},
 	"refuge_campaign": {
 		"_note": "Midnight Sun Corp asset (HB, cost 2, trash 4). When your turn begins: gain 2[credit].",
-		"corp_turn_begin": {
+		"corp_turn_start": {
 			"condition": {
 				"type": "self_is_rezzed"
 			},
@@ -11051,28 +11065,30 @@
 			"effects": [
 				{
 					"type": "click_trash_for_runner_choice",
-					"choices": [
-						{
-							"label": "[click], [trash]: Draw 2 cards.",
-							"effects": [
-								{
-									"type": "draw_cards",
-									"params": {
-										"subject": "runner",
-										"amount": 2
+					"params": {
+						"choices": [
+							{
+								"label": "[click], [trash]: Draw 2 cards.",
+								"effects": [
+									{
+										"type": "draw_cards",
+										"params": {
+											"subject": "runner",
+											"amount": 2
+										}
 									}
-								}
-							]
-						},
-						{
-							"label": "[click], [trash]: Charge 1 of your installed cards.",
-							"effects": [
-								{
-									"type": "charge_card"
-								}
-							]
-						}
-					]
+								]
+							},
+							{
+								"label": "[click], [trash]: Charge 1 of your installed cards.",
+								"effects": [
+									{
+										"type": "charge_card"
+									}
+								]
+							}
+						]
+					}
 				}
 			]
 		}
@@ -11096,7 +11112,7 @@
 	"ubiquitous_vig": {
 		"_note": "Midnight Sun Corp asset (HB, cost 1, trash 3). Advanceable. When your turn begins: gain 1[credit] for each hosted advancement counter.",
 		"advanceable": true,
-		"corp_turn_begin": {
+		"corp_turn_start": {
 			"condition": {
 				"type": "self_is_rezzed"
 			},
@@ -11374,7 +11390,18 @@
 				}
 			]
 		},
-		"corp_turn_begin": {
+		"dynamic_etr_subs_from_counters": true,
+		"subroutines": [
+			{
+				"label": "Trash this ice.",
+				"effects": [
+					{
+						"type": "trash_self"
+					}
+				]
+			}
+		],
+		"corp_turn_start": {
 			"condition": {
 				"type": "self_is_rezzed"
 			},
@@ -11387,18 +11414,7 @@
 					}
 				}
 			]
-		},
-		"dynamic_etr_subs_from_counters": true,
-		"subroutines": [
-			{
-				"label": "Trash this ice.",
-				"effects": [
-					{
-						"type": "trash_self"
-					}
-				]
-			}
-		]
+		}
 	},
 	"ivik": {
 		"_note": "Midnight Sun Corp ice (Jinteki, code gate, str 3, cost 3). This ice costs 1[credit] less to rez for each rezzed code gate ice. [subroutine] Do 2 net damage. [subroutine] End the run.",

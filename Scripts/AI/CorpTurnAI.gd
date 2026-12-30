@@ -829,6 +829,11 @@ func choose_optional_ability(prompt: String, ctx: GameContext) -> bool:
 	if "mitosis" in p:
 		return true
 
+	# Nuvem SA: trash the top card of R&D unless it is an agenda (the trash also
+	# pays 2 credits the first time each turn).
+	if "nuvem sa" in p:
+		return not "(agenda)" in p
+
 	# Heuristic: if the ability trashes the card, only accept if the card is low value
 	# or if the Corp is desperate for a short‑term gain.
 	if "trash" in p:

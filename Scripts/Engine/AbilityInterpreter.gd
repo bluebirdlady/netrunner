@@ -1051,6 +1051,32 @@ func _evaluate_condition(condition: Dictionary, ctx: GameContext) -> bool:
 					return true
 			return false
 
+		"first_time_this_turn":
+			# "The first time X happens each turn" (Nuvem SA, Keiko). The condition is
+			# evaluated once per occurrence of the listener's event, so the first
+			# evaluation each turn is the first occurrence: it marks the key and passes,
+			# later ones fail. Keyed per listener; once_per_turn_triggered is cleared at
+			# every turn start. condition: { key: String (optional) }
+			var ftt_owner: String = str(ctx.current_event_data.get("card_instance_id",
+				ctx.current_event_data.get("card_id", "")))
+			var ftt_key: String = ftt_owner + ":first_time:" + str(condition.get("key", params.get("key", "")))
+			if ctx.once_per_turn_triggered.get(ftt_key, false):
+				return false
+			ctx.once_per_turn_triggered[ftt_key] = true
+			return true
+
+		"active_player_is":
+			# True during the given player's turn. condition: { player: "corp" | "runner" }
+			return ctx.active_player == str(condition.get("player", params.get("player", "corp")))
+
+		"installed_card_type_is":
+			# Environmental Testing: the card in the current install event has this type.
+			# condition: { card_type: String }
+			var icti_card: InstalledCard = ctx.current_event_data.get("card", null) as InstalledCard
+			if icti_card == null or icti_card.card_record == null:
+				return false
+			return icti_card.card_record.card_type == str(condition.get("card_type", params.get("card_type", "")))
+
 		_:
 			push_error("AbilityInterpreter: unknown condition type '%s'" % ctype)
 			unknown_types["condition:" + ctype] = int(unknown_types.get("condition:" + ctype, 0)) + 1
@@ -3050,6 +3076,232 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				ctx.send_log("%s: removes %d %s counter(s) to access %d additional card(s)." % [
 					mrcfa_self.display_name(), mrcfa_amount, mrcfa_counter, mrcfa_amount])
 
+		"corp_move_archives_card_to_rd":
+			# Lethe sub 1: the Corp may add 1 card from Archives to the top or bottom of R&D.
+			if ctx.corp_discard.is_empty():
+				ctx.send_log("Archives is empty — nothing to add to R&D.")
+				return
+			var cmar_entries: Array = []
+			for cmar_r in ctx.corp_discard:
+				var cmar_rec: CardRecord = cmar_r as CardRecord
+				if cmar_rec != null:
+					cmar_entries.append({"card_id": cmar_rec.id, "card_record": cmar_rec})
+			var cmar_chosen: Variant = null
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
+				cmar_chosen = await ctx.corp_decision_maker.choose_card_from_hand(
+					cmar_entries, ctx, {"reason": "archives_to_rd"})
+			if cmar_chosen == null:
+				ctx.send_log("%s does not add a card from Archives to R&D." % ctx.corp_name())
+				return
+			var cmar_rec2: CardRecord = (cmar_chosen as Dictionary).get("card_record", null) as CardRecord
+			if cmar_rec2 == null:
+				return
+			var cmar_bottom := false
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_modes"):
+				var cmar_pick: Array = await ctx.corp_decision_maker.choose_modes(
+					["Top of R&D", "Bottom of R&D"], 1, ctx)
+				cmar_bottom = not cmar_pick.is_empty() and int(cmar_pick[0]) == 1
+			ctx.corp_discard.erase(cmar_rec2)
+			ctx.corp_discard_facedown.erase(cmar_rec2.title)
+			if cmar_bottom:
+				ctx.corp_deck.push_back(cmar_rec2)
+			else:
+				ctx.corp_deck.push_front(cmar_rec2)
+			ctx.send_log("%s adds a card from Archives to the %s of R&D." % [
+				ctx.corp_name(), "bottom" if cmar_bottom else "top"])
+
+		"search_any_zone_for_agenda_add_to_hq_or_rd_bottom":
+			# Let Them Dream: the Corp may search HQ, R&D or Archives for 1 agenda and reveal
+			# it, then add it to HQ or the bottom of R&D. R&D is shuffled after the search.
+			var saz_entries: Array = []
+			for saz_e in ctx.corp_hand:
+				var saz_hr: CardRecord = (saz_e as Dictionary).get("card_record", null) as CardRecord
+				if saz_hr != null and saz_hr.is_agenda():
+					saz_entries.append({"card_id": saz_hr.id, "card_record": saz_hr, "_zone": "hq", "_entry": saz_e})
+			for saz_r in ctx.corp_deck:
+				var saz_rr: CardRecord = saz_r as CardRecord
+				if saz_rr != null and saz_rr.is_agenda():
+					saz_entries.append({"card_id": saz_rr.id, "card_record": saz_rr, "_zone": "rd"})
+			for saz_a in ctx.corp_discard:
+				var saz_ar: CardRecord = saz_a as CardRecord
+				if saz_ar != null and saz_ar.is_agenda():
+					saz_entries.append({"card_id": saz_ar.id, "card_record": saz_ar, "_zone": "archives"})
+			var saz_chosen: Variant = null
+			if not saz_entries.is_empty() and ctx.corp_decision_maker != null \
+					and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
+				saz_chosen = await ctx.corp_decision_maker.choose_card_from_hand(
+					saz_entries, ctx, {"reason": "let_them_dream_search"})
+			ctx.shuffle(ctx.corp_deck)
+			if saz_chosen == null:
+				ctx.send_log("%s finds no agenda." % ctx.corp_name())
+				return
+			var saz_d: Dictionary = saz_chosen as Dictionary
+			var saz_rec: CardRecord = saz_d.get("card_record", null) as CardRecord
+			var saz_zone: String = saz_d.get("_zone", "rd")
+			var saz_to_rd := false
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_modes"):
+				var saz_pick: Array = await ctx.corp_decision_maker.choose_modes(
+					["Add %s to HQ" % saz_rec.title, "Add %s to the bottom of R&D" % saz_rec.title], 1, ctx)
+				saz_to_rd = not saz_pick.is_empty() and int(saz_pick[0]) == 1
+			match saz_zone:
+				"hq":       ctx.corp_hand.erase(saz_d.get("_entry", {}))
+				"rd":       ctx.corp_deck.erase(saz_rec)
+				"archives":
+					ctx.corp_discard.erase(saz_rec)
+					ctx.corp_discard_facedown.erase(saz_rec.title)
+			if saz_to_rd:
+				ctx.corp_deck.push_back(saz_rec)
+			else:
+				ctx.corp_hand.append({"card_id": saz_rec.id, "card_record": saz_rec})
+			ctx.send_log("%s reveals %s and adds it to %s." % [
+				ctx.corp_name(), saz_rec.title, "the bottom of R&D" if saz_to_rd else "HQ"])
+
+		"search_rd_by_subtypes_add_to_hq":
+			# Tocsin: search R&D for up to 1 ice of each listed subtype, reveal them, add
+			# them to HQ, then shuffle R&D. params: { subtypes_each: Array[String] }
+			for srbs_st in (params.get("subtypes_each", []) as Array):
+				var srbs_entries: Array = []
+				for srbs_r in ctx.corp_deck:
+					var srbs_rec: CardRecord = srbs_r as CardRecord
+					if srbs_rec != null and srbs_rec.is_ice() and srbs_rec.has_subtype(str(srbs_st)):
+						srbs_entries.append({"card_id": srbs_rec.id, "card_record": srbs_rec})
+				if srbs_entries.is_empty():
+					ctx.send_log("%s finds no %s in R&D." % [ctx.corp_name(), srbs_st])
+					continue
+				var srbs_chosen: Variant = srbs_entries[0]
+				if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
+					srbs_chosen = await ctx.corp_decision_maker.choose_card_from_hand(
+						srbs_entries, ctx, {"reason": "search_rd_" + str(srbs_st)})
+				if srbs_chosen == null:
+					continue
+				var srbs_pick: CardRecord = (srbs_chosen as Dictionary).get("card_record", null) as CardRecord
+				ctx.corp_deck.erase(srbs_pick)
+				ctx.corp_hand.append({"card_id": srbs_pick.id, "card_record": srbs_pick})
+				ctx.send_log("%s reveals %s from R&D and adds it to HQ." % [ctx.corp_name(), srbs_pick.title])
+			ctx.shuffle(ctx.corp_deck)
+
+		"flip_archives_card_faceup":
+			# Cohort Guidance Program: turn 1 facedown card in Archives faceup. If you do,
+			# resolve params.then (place an advancement counter).
+			var fafu_entries: Array = []
+			for fafu_r in ctx.corp_discard:
+				var fafu_rec: CardRecord = fafu_r as CardRecord
+				if fafu_rec != null and ctx.corp_discard_facedown.has(fafu_rec.title):
+					fafu_entries.append({"card_id": fafu_rec.id, "card_record": fafu_rec})
+			if fafu_entries.is_empty():
+				ctx.send_log("Archives has no facedown cards to turn faceup.")
+				return
+			var fafu_chosen: Variant = fafu_entries[0]
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
+				fafu_chosen = await ctx.corp_decision_maker.choose_card_from_hand(
+					fafu_entries, ctx, {"reason": "flip_archives_faceup"})
+			if fafu_chosen == null:
+				return
+			var fafu_pick: CardRecord = (fafu_chosen as Dictionary).get("card_record", null) as CardRecord
+			ctx.corp_discard_facedown.erase(fafu_pick.title)
+			ctx.send_log("%s turns %s faceup in Archives." % [ctx.corp_name(), fafu_pick.title])
+			await ctx.notify_event("archives_cards_turned_faceup", {"count": 1}, self)
+			for fafu_e in (params.get("then", []) as Array):
+				await _execute_effect(fafu_e as Dictionary, ctx, null)
+
+		"place_advancement_counters_conditional":
+			# The Holo Man: place base_amount advancement counters on 1 card in the root of
+			# or protecting this server, or base + bonus if the Corp has not installed a card
+			# from HQ this turn. params: { base_amount, bonus_amount }
+			var pacc_self: InstalledCard = _get_self_card(ctx)
+			if pacc_self == null:
+				return
+			var pacc_srv: Server = ctx.get_server(pacc_self.server_id)
+			if pacc_srv == null:
+				return
+			var pacc_pool: Array = []
+			for pacc_c in pacc_srv.root:
+				pacc_pool.append(pacc_c)
+			for pacc_i in pacc_srv.ice:
+				pacc_pool.append(pacc_i)
+			if pacc_pool.is_empty():
+				return
+			var pacc_amount: int = int(params.get("base_amount", 2))
+			if ctx.corp_installed_from_hq_this_turn == 0:
+				pacc_amount += int(params.get("bonus_amount", 1))
+			var pacc_target: InstalledCard = pacc_pool[0] as InstalledCard
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_target"):
+				var pacc_t = await ctx.corp_decision_maker.choose_target(pacc_pool, {"reason": "advance_required"})
+				if pacc_t != null:
+					pacc_target = pacc_t as InstalledCard
+			pacc_target.add_counter("advancement", pacc_amount)
+			ctx.send_log("%s places %d advancement counter(s) on %s." % [
+				ctx.corp_name(), pacc_amount, pacc_target.display_name()])
+
+		"install_rez_from_hq_with_discount":
+			# Eminent Domain (expendable): install and rez 1 card from HQ, paying a total of
+			# params.discount fewer credits. The card goes in a new remote, so there is no
+			# install cost; only the rez cost is reduced. params: { discount: int }
+			var irhd_disc: int = int(params.get("discount", 0))
+			var irhd_entries: Array = []
+			for irhd_e in ctx.corp_hand:
+				var irhd_rec: CardRecord = (irhd_e as Dictionary).get("card_record", null) as CardRecord
+				if irhd_rec == null or irhd_rec.is_agenda() or irhd_rec.card_type in ["operation", "identity"]:
+					continue
+				if max(0, irhd_rec.cost - irhd_disc) > ctx.corp_credits:
+					continue
+				irhd_entries.append({"card_id": irhd_rec.id, "card_record": irhd_rec, "_entry": irhd_e})
+			if irhd_entries.is_empty():
+				ctx.send_log("%s has no card in HQ it can install and rez." % ctx.corp_name())
+				return
+			var irhd_chosen: Variant = irhd_entries[0]
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_card_from_hand"):
+				irhd_chosen = await ctx.corp_decision_maker.choose_card_from_hand(
+					irhd_entries, ctx, {"reason": "install_rez_discount"})
+			if irhd_chosen == null:
+				return
+			var irhd_d: Dictionary = irhd_chosen as Dictionary
+			var irhd_pick: CardRecord = irhd_d.get("card_record", null) as CardRecord
+			var irhd_pay: int = max(0, irhd_pick.cost - irhd_disc)
+			ctx.corp_hand.erase(irhd_d.get("_entry", {}))
+			ctx.corp_credits -= irhd_pay
+			var irhd_zone: String = "ice" if irhd_pick.is_ice() else "root"
+			var irhd_srv: Server = ctx.create_remote_server()
+			var irhd_ic: InstalledCard = InstalledCard.make_runtime_instance(
+				irhd_pick, irhd_srv.server_id, irhd_zone, true)
+			if irhd_zone == "ice":
+				irhd_srv.ice.append(irhd_ic)
+				ctx.ice_rezzed_this_turn = true
+				ctx.ice_rezzed_this_turn_instance_ids.append(irhd_ic.runtime_instance_id)
+			else:
+				irhd_srv.root.append(irhd_ic)
+			if ctx.has_meta("register_installed_card"):
+				(ctx.get_meta("register_installed_card") as Callable).call(irhd_ic)
+			ctx.corp_installed_this_turn.append(irhd_ic.runtime_instance_id)
+			ctx.corp_installed_from_hq_this_turn += 1
+			ctx.send_log("%s installs and rezzes %s in %s, paying %d." % [
+				ctx.corp_name(), irhd_pick.title, irhd_srv.display_name(), irhd_pay])
+			if ctx.has_meta("ability_registry"):
+				var irhd_on_rez = (ctx.get_meta("ability_registry") as AbilityRegistry).get_on_rez(irhd_pick.id)
+				if irhd_on_rez != null:
+					var irhd_saved: Dictionary = ctx.current_event_data
+					ctx.current_event_data = {"card_instance_id": irhd_ic.runtime_instance_id}
+					await execute_trigger(irhd_on_rez as Dictionary, ctx)
+					ctx.current_event_data = irhd_saved
+
+		"look_at_rd_top_may_trash":
+			# Nuvem SA: look at the top card of R&D; the Corp may trash it. Trashing it
+			# fires corp_trashes_from_rd (Nuvem's second ability).
+			if ctx.corp_deck.is_empty():
+				return
+			var lrt_top: CardRecord = ctx.corp_deck[0] as CardRecord
+			var lrt_trash := false
+			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_optional_ability"):
+				lrt_trash = await ctx.corp_decision_maker.choose_optional_ability(
+					"Nuvem SA: trash %s (%s) from the top of R&D?" % [lrt_top.title, lrt_top.card_type], ctx)
+			if not lrt_trash:
+				ctx.send_log("%s looks at the top card of R&D and leaves it." % ctx.corp_name())
+				return
+			ctx.corp_deck.pop_front()
+			ctx.corp_discard.append(lrt_top)
+			ctx.send_log("%s trashes %s from the top of R&D." % [ctx.corp_name(), lrt_top.title])
+			await ctx.notify_event("corp_trashes_from_rd", {"card_id": lrt_top.id}, self)
+
 		"run_server_access_other_root":
 			# Pinhole Threading: Run any server. If successful, instead of breaching the
 			# attacked server, access 1 card in the root of another server. An agenda
@@ -4086,7 +4338,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		"fetch_from_archives_to_hq":
 			if ctx.corp_discard.is_empty():
-				ctx.send_log("Archives is empty — Precision Design has nothing to fetch.")
+				ctx.send_log("Archives is empty — nothing to add to HQ.")
 			else:
 				var dm: Object = ctx.corp_decision_maker
 				var chosen_arch: CardRecord = null
@@ -4097,7 +4349,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				if chosen_arch != null:
 					ctx.corp_discard.erase(chosen_arch)
 					ctx.corp_hand.append({"card_id": chosen_arch.id, "card_record": chosen_arch})
-					ctx.send_log("Precision Design: %s adds %s from Archives to HQ." % [ctx.corp_name(), chosen_arch.title])
+					ctx.send_log("%s adds %s from Archives to HQ." % [ctx.corp_name(), chosen_arch.title])
 
 		# ── Bahia Bands: modal run event ─────────────────────────────────────
 
@@ -5184,6 +5436,8 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 					iafh_z = "ice" if iafh_record.is_ice() else "root"
 				var iafh_installed := _install_corp_card(iafh_record, iafh_server, iafh_z, false)
 				ctx.corp_installed_this_turn.append(iafh_record.id)
+				if iafh_src_zone == "hq":
+					ctx.corp_installed_from_hq_this_turn += 1
 				var iafh_src_label: String = "Archives" if iafh_src_zone == "archives" else "HQ"
 				ctx.send_log("%s installs %s from %s in %s (ignoring costs)." % [
 					ctx.corp_name(), iafh_record.title, iafh_src_label, iafh_server.display_name()
@@ -5754,10 +6008,10 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 		# ── Uprising: F2P ─────────────────────────────────────────────────────────
 
 		"add_installed_runner_card_to_grip":
-			# F2P subroutine: the Corp chooses 1 installed Runner card and adds it
+			# F2P and Lethe subroutines: the Corp chooses 1 installed Runner card and adds it
 			# to the grip (uninstall, not a trash — no trash events fire).
 			if ctx.runner_rig.is_empty():
-				ctx.send_log("[F2P] %s has no installed cards." % ctx.runner_name())
+				ctx.send_log("%s has no installed cards." % ctx.runner_name())
 				return
 			var aircg_target: InstalledCard = null
 			if ctx.corp_decision_maker != null and ctx.corp_decision_maker.has_method("choose_trash_from_rig"):
@@ -5768,7 +6022,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			ctx.unregister_all_card_effects(aircg_target.runtime_instance_id)
 			if aircg_target.card_record != null:
 				ctx.runner_hand.append({"card_id": aircg_target.card_record.id, "card_record": aircg_target.card_record})
-				ctx.send_log("[F2P] %s adds %s to the grip." % [ctx.runner_name(), aircg_target.display_name()])
+				ctx.send_log("%s adds %s to the grip." % [ctx.runner_name(), aircg_target.display_name()])
 
 		"deal_damage_unless_runner_pays":
 			# Corp operation effect (e.g. Measured Response): do N damage unless the

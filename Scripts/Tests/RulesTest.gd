@@ -61,6 +61,15 @@ extends Control
 #  52. Ansel 2.0: lose [click][click] to break up to 2 subroutines
 #  53. Vasilisa, Mestnichestvo and Backstitching register their encounter abilities;
 #      Wake Implant spends counters for extra R&D accesses
+#  54. "When your turn begins" Corp cards fire (Refuge Campaign, Bladderwort, Ubiquitous Vig,
+#      Envelopment)
+#  55. Lethe: a tag when bypassed or fully broken; its two subroutines
+#  56. Let Them Dream: worth 1 less to the Runner; its search on score
+#  57. Expendable actions: Tocsin's search and Eminent Domain's discounted install
+#  58. Nuvem SA: look at and trash the top of R&D; 2 credits only the first time each Corp turn
+#  59. Cohort Guidance Program and The Holo Man place advancement counters
+#  60. Misc 3.3c: Environmental Testing counts hardware, Distributed Tracing costs a click, and
+#      choice effects keep their settings under params
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -143,6 +152,13 @@ func _on_run_pressed() -> void:
 	_test_breaker_counters_and_blocks()
 	await _test_ansel_two_click_break()
 	await _test_encounter_keys_and_wake_implant()
+	await _test_corp_turn_start_cards()
+	await _test_lethe()
+	await _test_let_them_dream()
+	await _test_expendable_tocsin_and_eminent_domain()
+	await _test_nuvem_sa()
+	await _test_cohort_and_holo_man()
+	await _test_misc_3_3c()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -931,36 +947,12 @@ func _test_mic_has_etr() -> void:
 # Effect/condition/modifier types and ability keys with no handler yet (plan step 3.3).
 # Test 42 fails on a gap missing from this list and on an entry that is now handled.
 const KNOWN_UNHANDLED := [
-	"condition:first_time_this_turn",
-	"condition:installed_card_type_is",
 	"condition:self_has_counter_gte",
 	"condition:self_is_installed",
 	"effect:add_counters_to_self",
 	"effect:choice_take_tag_or_trash_self",
-	"effect:corp_move_archives_card_to_rd",
-	"effect:flip_archives_card_faceup",
-	"effect:install_from_archives_or_hq_free",
-	"effect:install_rez_from_hq_with_discount",
-	"effect:look_at_rd_top_may_trash",
-	"effect:move_archives_card_to_hq",
-	"effect:move_self_to_another_server_root_optional",
-	"effect:place_advancement_counter_on_installed",
-	"effect:place_advancement_counters_conditional",
-	"effect:reduce_stolen_agenda_points",
-	"effect:return_runner_installed_to_grip",
-	"effect:search_any_zone_for_agenda_add_to_hq_or_rd_bottom",
-	"effect:search_rd_by_subtypes_add_to_hq",
 	"effect:search_top_of_stack_install_by_type",
-	"key:additional_cost_spend_click",
-	"key:corp_turn_begin",
-	"key:expendable_action",
-	"key:hq_reveal_action",
-	"key:must_reveal",
-	"key:on_bypass_or_fully_broken",
 	"key:on_companion_install_or_spend",
-	"key:on_corp_trashes_from_rd",
-	"key:on_expendable_action_resolved",
-	"key:on_operation_resolved",
 	"key:on_steal_agenda",
 	"key:trash_ability",
 	"modifier:runner_event_recurring_credits",
@@ -1374,6 +1366,276 @@ func _test_encounter_keys_and_wake_implant() -> void:
 			int(c2.run_modifiers.get("bonus_access", 0)), 2 if server == "rd" else 0)
 		_expect_eq("wake implant, %s breach: counters left" % server, wi.get_counter("power"), 0 if server == "rd" else 2)
 	_log("")
+
+
+func _corp_card_in(ctx: GameContext, id: String, card_type: String, server_id: String,
+		zone: String = "root") -> InstalledCard:
+	var rec := _plain_card(id, card_type)
+	if not ctx.servers.has(server_id):
+		ctx.servers[server_id] = Server.make(server_id)
+	var c := InstalledCard.make_runtime_instance(rec, server_id, zone, true)
+	if zone == "ice":
+		(ctx.servers[server_id] as Server).ice.append(c)
+	else:
+		(ctx.servers[server_id] as Server).root.append(c)
+	return c
+
+
+func _test_corp_turn_start_cards() -> void:
+	_log("[b]Test 54[/b] — \"when your turn begins\" Corp cards fire")
+	var ctx := _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	ctx.corp_credits = 3
+	var refuge := _corp_card_in(ctx, "refuge_campaign", "asset", "remote_0")
+	var bladder := _corp_card_in(ctx, "bladderwort", "asset", "remote_1")
+	var vig := _corp_card_in(ctx, "ubiquitous_vig", "asset", "remote_2")
+	vig.add_counter("advancement", 2)
+	var env := _corp_card_in(ctx, "envelopment", "ice", "hq", "ice")
+	env.add_counter("power", 4)
+	_fill_grip(ctx, 3)
+	for c in [refuge, bladder, vig, env]:
+		tm._register_card_listeners(c)
+	await ctx.notify_event("corp_turn_start", {}, tm.interpreter)
+	# 3 + 2 (Refuge) + 1 (Bladderwort) + 2 (Vig) = 8, so Bladderwort's damage doesn't
+	# fire if it resolves last; check the parts that don't depend on order.
+	_expect_eq("credits gained: Refuge 2 + Bladderwort 1 + Vig 2", ctx.corp_credits, 8)
+	_expect_eq("Envelopment loses a power counter", env.get_counter("power"), 3)
+	var c2 := _make_ctx()
+	var t2 := TurnManager.new(c2, _ability_registry)
+	c2.corp_credits = 2
+	_fill_grip(c2, 3)
+	t2._register_card_listeners(_corp_card_in(c2, "bladderwort", "asset", "remote_0"))
+	await c2.notify_event("corp_turn_start", {}, t2.interpreter)
+	_expect_eq("Bladderwort at 3 credits: 1 net damage", c2.runner_hand.size(), 2)
+	_log("")
+
+
+class _StubRunnerLethe extends RefCounted:
+	var mode := "bypass"
+	func choose_encounter_action(encounter: EncounterState, ctx: GameContext) -> Dictionary:
+		if mode == "bypass":
+			ctx.run_modifiers["bypass_current_ice"] = true
+		else:
+			encounter.broken_indices = [0, 1]
+		return {"type": "done"}
+	func choose_jack_out(_ctx: GameContext) -> bool:
+		return false
+	func choose_trash(_card: CardRecord, _ctx: GameContext) -> bool:
+		return false
+
+
+class _StubCorpLethe extends RefCounted:
+	func choose_rez(_card: InstalledCard, _ctx: GameContext) -> bool:
+		return false
+	func choose_card_from_hand(cards: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
+		return cards[cards.size() - 1] if not cards.is_empty() else null
+	func choose_modes(_modes: Array, _n: int, _ctx: GameContext) -> Array:
+		return [1]   # bottom of R&D / add to the bottom of R&D
+	func choose_trash_from_rig(cards: Array, _ctx: GameContext) -> Variant:
+		return cards[0]
+
+
+func _test_lethe() -> void:
+	_log("[b]Test 55[/b] — Lethe")
+	for mode in ["bypass", "fully_break"]:
+		var ctx := _make_ctx()
+		var stub := _StubRunnerLethe.new()
+		stub.mode = mode
+		ctx.runner_decision_maker = stub
+		ctx.corp_decision_maker = _StubCorpLethe.new()
+		var remote := ctx.create_remote_server()
+		var rec := _plain_card("lethe", "ice")
+		rec.subtypes = ["sentry"]
+		rec.strength = 6
+		remote.install_ice(InstalledCard.make_runtime_instance(rec, remote.server_id, "ice", true))
+		var machine := RunStateMachine.new(ctx, _ability_registry)
+		ctx.set_meta("run_state_machine", machine)
+		await machine.execute(remote.server_id)
+		_expect_eq("%s: Runner takes 1 tag" % mode, ctx.runner_tags, 1)
+		_expect_eq("%s: run successful" % mode, ctx.run_successful, true)
+	var c2 := _make_ctx()
+	c2.corp_decision_maker = _StubCorpLethe.new()
+	var buried := _plain_card("old_ice", "ice")
+	c2.corp_discard.append(buried)
+	c2.corp_deck.append(_plain_card("rd_card", "asset"))
+	var subs: Array = _ability_registry._abilities["lethe"]["subroutines"]
+	var interp := tm_interpreter(c2)
+	await interp.execute_subroutine(subs[0] as Dictionary, c2)
+	_expect_eq("sub 1: card moved to the bottom of R&D", c2.corp_deck.back(), buried)
+	var prog := _runner_program(c2, "some_program")
+	await interp.execute_subroutine(subs[1] as Dictionary, c2)
+	_expect_eq("sub 2: program back in the grip", c2.runner_rig.has(prog) == false and c2.runner_hand.size() == 1, true)
+	_log("")
+
+
+func _test_let_them_dream() -> void:
+	_log("[b]Test 56[/b] — Let Them Dream")
+	var ctx := _make_ctx()
+	ctx.runner_score_area.append(_agenda("let_them_dream", 2))
+	_expect_eq("worth 1 point in the Runner's score area", ctx.runner_agenda_points(), 1)
+	var c2 := _make_ctx()
+	c2.corp_decision_maker = _StubCorpLethe.new()
+	var buried := _agenda("buried_agenda", 3)
+	c2.corp_discard.append(buried)
+	c2.corp_discard_facedown[buried.title] = true
+	var on_score: Dictionary = _ability_registry._abilities["let_them_dream"]["on_score"]
+	await tm_interpreter(c2).execute_trigger(on_score, c2)
+	_expect_eq("agenda found in Archives goes to the bottom of R&D", c2.corp_deck.back(), buried)
+	_expect_eq("no longer in Archives", c2.corp_discard.has(buried), false)
+	_log("")
+
+
+func _test_expendable_tocsin_and_eminent_domain() -> void:
+	_log("[b]Test 57[/b] — expendable actions: Tocsin and Eminent Domain")
+	var ctx := _make_ctx()
+	ctx.active_player = "corp"
+	ctx.corp_clicks = 3
+	ctx.corp_credits = 5
+	var tocsin := _plain_card("tocsin", "ice")
+	ctx.corp_hand.append({"card_id": "tocsin", "card_record": tocsin})
+	for spec in [["wall", "barrier"], ["guard", "sentry"], ["gate", "code_gate"]]:
+		var r := _plain_card(spec[0], "ice")
+		r.subtypes = [spec[1]]
+		ctx.corp_deck.append(r)
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var res: Dictionary = await tm._execute_action("corp", GameAction._make("use_hq_card", {"card_id": "tocsin"}))
+	var names: Array = ctx.corp_hand.map(func(e): return (e as Dictionary).get("card_id", ""))
+	_expect_eq("action accepted", res.get("ok", true), true)
+	_expect_eq("barrier and sentry added to HQ", names.has("wall") and names.has("guard"), true)
+	_expect_eq("code gate stays in R&D", ctx.corp_deck.size(), 1)
+	_expect_eq("Tocsin trashed, 1 credit and 1 click paid",
+		[ctx.corp_discard.has(tocsin), ctx.corp_credits, ctx.corp_clicks], [true, 4, 2])
+
+	var c2 := _make_ctx()
+	c2.active_player = "corp"
+	c2.corp_clicks = 3
+	c2.corp_credits = 2
+	c2.corp_hand.append({"card_id": "eminent_domain", "card_record": _agenda("eminent_domain", 1)})
+	var big := _plain_card("big_asset", "asset")
+	big.cost = 6
+	c2.corp_hand.append({"card_id": "big_asset", "card_record": big})
+	var t2 := TurnManager.new(c2, _ability_registry)
+	await t2._execute_action("corp", GameAction._make("use_hq_card", {"card_id": "eminent_domain"}))
+	var placed: InstalledCard = null
+	for s in c2.servers.values():
+		for c in (s as Server).root:
+			if (c as InstalledCard).card_id == "big_asset":
+				placed = c
+	_expect_eq("6-cost asset installed and rezzed", placed != null and placed.is_rezzed, true)
+	_expect_eq("paid 1 for the action + 1 for the rez", c2.corp_credits, 0)
+	_expect_eq("counts as an install from HQ", c2.corp_installed_from_hq_this_turn, 1)
+	_log("")
+
+
+class _StubCorpAlwaysYes extends RefCounted:
+	func choose_optional_ability(_prompt: String, _ctx: GameContext) -> bool:
+		return true
+
+
+func _test_nuvem_sa() -> void:
+	_log("[b]Test 58[/b] — Nuvem SA")
+	var ctx := _make_ctx()
+	ctx.corp_decision_maker = _StubCorpAlwaysYes.new()
+	ctx.active_player = "corp"
+	ctx.corp_credits = 0
+	for i in 3:
+		ctx.corp_deck.append(_plain_card("rd_%d" % i, "asset"))
+	var tm := TurnManager.new(ctx, _ability_registry)
+	tm._register_identity_listeners("identity_corp", "nuvem_sa_law_of_the_land")
+	await ctx.notify_event("corp_plays_operation", {}, tm.interpreter)
+	_expect_eq("operation: top card trashed, 2 credits", [ctx.corp_discard.size(), ctx.corp_credits], [1, 2])
+	await ctx.notify_event("corp_expendable_action_resolved", {}, tm.interpreter)
+	_expect_eq("expendable action: second trash, no more credits", [ctx.corp_discard.size(), ctx.corp_credits], [2, 2])
+	ctx.once_per_turn_triggered.clear()
+	ctx.active_player = "runner"
+	await ctx.notify_event("corp_plays_operation", {}, tm.interpreter)
+	_expect_eq("on the Runner's turn: trash, but no credits", [ctx.corp_discard.size(), ctx.corp_credits], [3, 2])
+	_log("")
+
+
+class _StubCorpCohort extends RefCounted:
+	func choose_modes(_modes: Array, _n: int, _ctx: GameContext) -> Array:
+		return [1]
+	func choose_card_from_hand(cards: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
+		return cards[0] if not cards.is_empty() else null
+	func choose_target(cands: Array, _c: Dictionary) -> Variant:
+		return cands[0]
+
+
+func _test_cohort_and_holo_man() -> void:
+	_log("[b]Test 59[/b] — Cohort Guidance Program and The Holo Man")
+	for has_facedown in [true, false]:
+		var ctx := _make_ctx()
+		ctx.corp_decision_maker = _StubCorpCohort.new()
+		var tm := TurnManager.new(ctx, _ability_registry)
+		var cohort := _corp_card_in(ctx, "cohort_guidance_program", "asset", "remote_0")
+		var target := _corp_card_in(ctx, "some_asset", "asset", "remote_1")
+		var buried := _plain_card("buried", "asset")
+		ctx.corp_discard.append(buried)
+		if has_facedown:
+			ctx.corp_discard_facedown[buried.title] = true
+		tm._register_card_listeners(cohort)
+		await ctx.notify_event("corp_turn_start", {}, tm.interpreter)
+		var label := "facedown card" if has_facedown else "no facedown card"
+		_expect_eq("%s: turned faceup" % label, ctx.corp_discard_facedown.has(buried.title), false)
+		var placed: int = cohort.get_counter("advancement") + target.get_counter("advancement")
+		_expect_eq("%s: advancement counter placed" % label, placed, 1 if has_facedown else 0)
+
+	for hq_installs in [0, 1]:
+		var c2 := _make_ctx()
+		c2.corp_decision_maker = _StubCorpCohort.new()
+		var agenda := InstalledCard.make_runtime_instance(_agenda("target_agenda", 3), "remote_0", "root", true)
+		c2.servers["remote_0"] = Server.make("remote_0")
+		(c2.servers["remote_0"] as Server).root.append(agenda)
+		var holo := _corp_card_in(c2, "the_holo_man", "upgrade", "remote_0")
+		c2.corp_installed_from_hq_this_turn = hq_installs
+		c2.current_event_data = {"card_instance_id": holo.runtime_instance_id}
+		var eff: Array = _ability_registry._abilities["the_holo_man"]["click_action"]["effects"]
+		await tm_interpreter(c2).execute_trigger({"effects": eff}, c2)
+		_expect_eq("Holo Man, %d HQ installs this turn: counters" % hq_installs,
+			agenda.get_counter("advancement"), 3 if hq_installs == 0 else 2)
+	_log("")
+
+
+func _test_misc_3_3c() -> void:
+	_log("[b]Test 60[/b] — misc 3.3c")
+	var ctx := _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var et_rec := _plain_card("environmental_testing", "resource")
+	et_rec.side = "runner"
+	var et := InstalledCard.make_runtime_instance(et_rec, "", "rig", true)
+	ctx.runner_rig.append(et)
+	tm._register_card_listeners(et)
+	var hw := _plain_card("some_hardware", "hardware")
+	hw.side = "runner"
+	var res_rec := _plain_card("some_resource", "resource")
+	res_rec.side = "runner"
+	for rec in [hw, res_rec]:
+		var ic := InstalledCard.make_runtime_instance(rec, "", "rig", true)
+		await ctx.notify_event("runner_installs_card", {"card": ic, "card_instance_id": ic.runtime_instance_id}, tm.interpreter)
+	_expect_eq("Environmental Testing: counter for hardware, none for a resource", et.get_counter("power"), 1)
+	_expect_eq("Distributed Tracing costs an extra click",
+		int(_ability_registry._abilities["distributed_tracing"].get("additional_cost_clicks", 0)), 1)
+	var checks := {"cohort_guidance_program": "modes", "valentina_ferreira_carvalho": "modes",
+		"friend_of_a_friend": "choices", "no_free_lunch": "choices", "stoneship_chart_room": "choices",
+		"coalescence": "choices", "solidarity_badge": "choices"}
+	for card in checks:
+		var found := [false]
+		_find_param(_ability_registry._abilities[card], checks[card], found)
+		_expect_eq("%s: %s under params" % [card, checks[card]], found[0], true)
+	_log("")
+
+
+func _find_param(node: Variant, key: String, found: Array) -> void:
+	if node is Dictionary:
+		var d := node as Dictionary
+		if d.has("params") and (d["params"] is Dictionary) and (d["params"] as Dictionary).has(key):
+			found[0] = true
+		for v in d.values():
+			_find_param(v, key, found)
+	elif node is Array:
+		for v in node:
+			_find_param(v, key, found)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

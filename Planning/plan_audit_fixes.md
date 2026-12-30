@@ -646,12 +646,50 @@ Begemot, Revolver and Cat's Cradle. Several are already handled for a human Runn
 - **For 5.4:** the Runner AI never chooses `use_encounter_ability` or `break_with_click`, so
   none of these encounter abilities or bioroid click-breaks come up in self-play.
 
-#### 3.3c Corp cards
+#### 3.3c Corp cards — done
 
 Lethe, Let Them Dream, Tocsin, Cohort Guidance Program, Remastered Edition, The Holo Man,
 Eminent Domain, Nuvem SA, Environmental Testing, Drafter, Adrian Seis, Distributed Tracing,
 Behold, and `corp_turn_begin` (Bladderwort, Refuge Campaign, Ubiquitous Vig, Envelopment),
 which should probably be the existing `corp_turn_start`.
+
+**Result (2026-12-30):** done. 24 gaps closed; 9 remain, all for 3.3d. 20 cards changed.
+
+- **Turn-start cards:** Bladderwort, Refuge Campaign, Ubiquitous Vig and Envelopment were under
+  `corp_turn_begin`, which nothing fires. They now use `corp_turn_start`. Envelopment never lost
+  its power counters before, so it kept all four End the Run subroutines forever.
+- **Expendable cards:** Tocsin and Eminent Domain now use the existing `hq_click_ability` action
+  (the one Tree Line, Slash and Burn and Angelique use). Tocsin searches R&D for a barrier and a
+  sentry; Eminent Domain installs and rezzes a card from HQ in a new remote, 5 credits cheaper.
+  The action now announces `corp_expendable_action_resolved` when it finishes.
+- **Nuvem SA:** looks at the top of R&D after an operation or an expendable action, and may trash
+  it; the first trash from R&D in each Corp turn pays 2 credits. New conditions
+  `first_time_this_turn` and `active_player_is`; new event `corp_trashes_from_rd`. The Corp AI
+  trashes unless the card is an agenda.
+- **Lethe:** gives a tag when bypassed or fully broken (new ice self-trigger in the run engine);
+  sub 1 moves an Archives card to the top or bottom of R&D; sub 2 reuses the F2P effect.
+- **Let Them Dream:** a new `runner_score_area_points_modifier` makes it worth 1 less to the
+  Runner; on score, it searches HQ, R&D or Archives for an agenda for HQ or the bottom of R&D.
+- **Cohort Guidance Program, Remastered Edition, The Holo Man:** place advancement counters.
+  Holo Man places 3 instead of 2 if the Corp hasn't installed from HQ this turn (new
+  `corp_installed_from_hq_this_turn`). Remastered's hosted-counter ability is modelled as a click
+  action, as Project Yagi-Uda's is; on the real card it costs no click.
+- **Drafter, Adrian Seis, Distributed Tracing:** switched to existing effects and costs.
+  Environmental Testing counts hardware installs; Behold logs its reveal when accessed in R&D.
+- **Settings outside `params` (new finding):** seven cards had their choices at the top level of
+  an effect that only reads `params`, so they offered nothing: Cohort Guidance Program,
+  Valentina Ferreira Carvalho, Friend of a Friend, No Free Lunch, Stoneship Chart Room,
+  Coalescence and Solidarity Badge. The unhandled-type checker can't see this; a script check
+  found exactly these seven.
+- **Known limits:** facedown Archives cards are tracked by title, so two facedown copies of one
+  card turn faceup together. Cohort's "trash 1 card from HQ: gain 2 and draw 1" still pays with
+  an empty HQ. Drafter and Ansel install into a new remote (or the attacked server).
+- **Tests:** RulesTest 54–60. Suite: 452 passed, 0 failed, 4 known failures.
+- **Self-play (50 games on baseline seeds):** no script errors. Corp win rate 38%, the same as after 3.3b,
+  and every game has the same winner as after 3.3b; four games changed length. Of the changed
+  cards only Envelopment and Bladderwort appear in the tuner decks, and Envelopment now loses its
+  End the Run subroutines over time (logs show 4, 3 and 1; before, always 4). HB now decks in
+  all 10 games against Lat (step 4.3).
 
 #### 3.3d Remaining Runner cards
 
@@ -789,6 +827,8 @@ hand-made positions, so the bugs can't come back unseen.
 - Generate advance and score candidates before installs, or raise the 20-entry cap
   (`SnapshotCandidateGenerator.gd:23`, `:39-53`).
 - **Test:** with several ICE, an agenda and an asset in hand, an advance action survives the cut.
+- Found in 3.3c: no candidate generator offers `use_hq_card`, so the Corp AI never uses an
+  expendable card's HQ ability (Tree Line, Slash and Burn, Angelique, Tocsin, Eminent Domain).
 
 ### 4.8 Search diversity (A11)
 
@@ -935,7 +975,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.3 | G3 missing handlers | in progress |
 | 3.3a | Checker + tuner-deck cards | done |
 | 3.3b | Ice and breaker abilities | done |
-| 3.3c | Corp cards | |
+| 3.3c | Corp cards | done |
 | 3.3d | Remaining Runner cards | |
 | 3.4 | G4 discard await | |
 | 3.5 | G9 undeclared signals | |
