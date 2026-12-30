@@ -766,6 +766,24 @@ which may not fire for Runner hardware.
   Protocol's cost. That emit was dropped when the code moved to `score_if_able()`. Check for
   others like it.
 
+**Done.** A scan of every script for `emit_signal("…")` calls on itself against the signals
+its class (and its base classes, native or script) declares found five undeclared ones, all in
+`AbilityInterpreter.gd`: `credits_changed` (17 emits), `card_installed` (5), `hand_changed` (3),
+`card_advanced` (2) and `tags_changed` (1). Each failed at run time with "Can't emit
+non-existing signal" and did nothing else. No other script has one; `card_trashed` is gone.
+- `AbilityInterpreter` now declares all five. `TurnManager` already declared the first four
+  for the same purpose and now declares `tags_changed` too; it forwards its interpreter's five
+  signals as its own, so a listener needs only the TurnManager.
+- No UI connection was needed: nothing connects to these signals today, and the UI refreshes
+  after every action (`action_executed`) and turn (`turn_started`), which covers these state
+  changes. They are there for finer-grained listeners later.
+- RulesTest 66 repeats the scan over all 71 scripts under `Scripts/` and `Data/` (emits on
+  another object, like GameUI's `add_user_signal` wrapper, are left out) and checks the
+  forwarding. Against the old interpreter it lists exactly the five.
+- Full suite: 477 passed, 0 failed, 4 known failures, and no "non-existing signal" errors.
+- Self-play (50 baseline seeds): no script errors, and every game identical to step 3.4
+  (Corp 38%, the same as since 3.3c). Nothing listened to these signals, so play is unchanged.
+
 ### 3.5b Runner AI mode choice returns the wrong type (found in step 1.1)
 
 - `SimRunnerAI.choose_modes` (`Scripts/AI/SimRunnerAI.gd:450`) returns the chosen mode
@@ -1034,7 +1052,7 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.3c | Corp cards | done |
 | 3.3d | Remaining Runner cards | done |
 | 3.4 | G4 discard await | done |
-| 3.5 | G9 undeclared signals | |
+| 3.5 | G9 undeclared signals | done |
 | 3.5b | Runner AI `choose_modes` type | done |
 | 3.5c | `choose_card_from_hand` arity | done |
 | 3.6 | Coverage CSVs | |

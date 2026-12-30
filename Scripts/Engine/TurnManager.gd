@@ -41,6 +41,7 @@ signal credits_changed(player: String, amount: int)
 signal hand_changed(player: String)
 signal card_installed(card_record: CardRecord, server_id: String)
 signal card_advanced(card_id: String, counter_count: int)
+signal tags_changed(amount: int)
 # Fired true just before Corp decision maker runs (MCTS may take 1-2 s),
 # fired false immediately after the action is chosen.
 signal corp_thinking(is_thinking: bool)
@@ -52,6 +53,12 @@ func _init(game_ctx: GameContext, ab_registry: AbilityRegistry) -> void:
 	ctx              = game_ctx
 	ability_registry = ab_registry
 	interpreter      = AbilityInterpreter.new()
+	# Forward the interpreter's state-change signals as this object's own.
+	interpreter.credits_changed.connect(func(p, a): credits_changed.emit(p, a))
+	interpreter.hand_changed.connect(func(p): hand_changed.emit(p))
+	interpreter.card_installed.connect(func(r, s): card_installed.emit(r, s))
+	interpreter.card_advanced.connect(func(c, n): card_advanced.emit(c, n))
+	interpreter.tags_changed.connect(func(t): tags_changed.emit(t))
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────

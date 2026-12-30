@@ -14,6 +14,14 @@ extends RefCounted
 #   await interp.execute_trigger(ability_def, context)
 
 
+# State-change notifications. TurnManager forwards these to its own signals of
+# the same names, so UI code can listen on the TurnManager alone.
+signal credits_changed(player: String, amount: int)
+signal hand_changed(player: String)
+signal card_installed(card_record: CardRecord, server_id: String)
+signal card_advanced(card_id: String, counter_count: int)
+signal tags_changed(amount: int)
+
 var _encounter_processor: EncounterProcessor = EncounterProcessor.new()
 
 # Effect and condition types that reached a dispatcher's fallback arm, as

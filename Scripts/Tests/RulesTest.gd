@@ -77,6 +77,8 @@ extends Control
 #  64. Prepaid VoicePAD pays for events; Keiko on a companion install; Debbie's credits
 #  65. The Corp's discard finishes before the discard step ends, even when the choice waits
 #      (a human Corp); an effect keeps its event data after announcing a nested event
+#  66. Every signal a script emits on itself is declared; TurnManager forwards the
+#      interpreter's state-change signals
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -171,6 +173,7 @@ func _on_run_pressed() -> void:
 	await _test_click_action_conditions_and_wizards_chest()
 	await _test_voicepad_keiko_debbie()
 	await _test_corp_discard_is_awaited()
+	_test_emitted_signals_are_declared()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -1830,6 +1833,65 @@ func _test_corp_discard_is_awaited() -> void:
 	_expect_eq("outer event data restored after a nested event",
 		c2.current_event_data.get("agenda_id", ""), "outer_agenda")
 	_log("")
+
+
+func _test_emitted_signals_are_declared() -> void:
+	_log("[b]Test 66[/b] — every signal a script emits on itself is declared")
+	if not FileAccess.file_exists("res://Scripts/Engine/AbilityInterpreter.gd"):
+		_log("  (skipped: script sources not readable)")
+		return
+	var files: Array = []
+	_collect_gd_files("res://Scripts", files)
+	_collect_gd_files("res://Data", files)
+	var emit_re := RegEx.create_from_string("(?<![\\w.])emit_signal\\(\\s*\"(\\w+)\"")
+	var user_re := RegEx.create_from_string("add_user_signal\\(\\s*\"(\\w+)\"")
+	var missing: Array = []
+	for path in files:
+		var src: String = FileAccess.get_file_as_string(path)
+		if not src.contains("emit_signal("):
+			continue
+		var script: Script = load(path)
+		if script == null:
+			continue
+		var declared: Dictionary = {}
+		var s: Script = script
+		while s != null:
+			for sig in s.get_script_signal_list():
+				declared[sig["name"]] = true
+			s = s.get_base_script()
+		for m in user_re.search_all(src):
+			declared[m.get_string(1)] = true
+		var native: StringName = script.get_instance_base_type()
+		for m in emit_re.search_all(src):
+			var sig_name: String = m.get_string(1)
+			if not declared.has(sig_name) and not ClassDB.class_has_signal(native, sig_name):
+				var entry := "%s: %s" % [path.get_file(), sig_name]
+				if not missing.has(entry):
+					missing.append(entry)
+	_expect_eq("undeclared signals", missing, [])
+	_log("  %d scripts scanned" % files.size())
+
+	# TurnManager passes the interpreter's state-change signals on as its own.
+	var ctx := _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var heard: Array = []
+	tm.credits_changed.connect(func(p, a): heard.append("credits:%s:%d" % [p, a]))
+	tm.tags_changed.connect(func(t): heard.append("tags:%d" % t))
+	tm.interpreter.emit_signal("credits_changed", "corp", 9)
+	tm.interpreter.emit_signal("tags_changed", 2)
+	_expect_eq("TurnManager forwards interpreter signals", heard, ["credits:corp:9", "tags:2"])
+	_log("")
+
+
+func _collect_gd_files(dir_path: String, out: Array) -> void:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return
+	for f in dir.get_files():
+		if f.ends_with(".gd"):
+			out.append(dir_path.path_join(f))
+	for d in dir.get_directories():
+		_collect_gd_files(dir_path.path_join(d), out)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
