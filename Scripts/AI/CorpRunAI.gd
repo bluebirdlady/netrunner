@@ -271,7 +271,9 @@ func _estimate_runner_tax_per_encounter(ice: InstalledCard, ctx: GameContext) ->
 	var break_info: Dictionary = b_abilities.get("break", {})
 	if not break_info.is_empty():
 		var cost_per_sub: float = float(break_info.get("cost_per_sub", 1))
-		break_cost = float(sub_count) * cost_per_sub
+		# subs_per_use > 1: one payment breaks up to that many subroutines.
+		var per_use: int = maxi(1, int(break_info.get("subs_per_use", 1)))
+		break_cost = ceil(float(sub_count) / per_use) * cost_per_sub
 	elif sub_count > 0:
 		break_cost = float(sub_count)   # fallback: 1 credit per sub
 

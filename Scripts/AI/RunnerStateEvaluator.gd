@@ -688,7 +688,9 @@ func _single_ice_break_cost(ice: InstalledCard, rig: Array, ab_reg: AbilityRegis
 		# Break cost: credits to break all subroutines.
 		var bk: Dictionary       = break_def as Dictionary
 		var cost_per_sub: float  = float(bk.get("cost_per_sub", 1))
-		var break_cost: float    = float(sub_count) * cost_per_sub
+		# subs_per_use > 1: one payment breaks up to that many subroutines.
+		var per_use: int         = maxi(1, int(bk.get("subs_per_use", 1)))
+		var break_cost: float    = ceil(float(sub_count) / per_use) * cost_per_sub
 
 		var total: float = boost_cost + break_cost
 		if total < best_cost:

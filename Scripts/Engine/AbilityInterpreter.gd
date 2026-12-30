@@ -316,6 +316,10 @@ func execute_subroutine(sub_def: Dictionary, ctx: GameContext) -> bool:
 		if not _evaluate_condition(sub_def["condition"] as Dictionary, ctx):
 			ctx.send_log("Subroutine condition not met — no effect.")
 			return false
+	# A subroutine with a choice ("trash 1 installed program or end the run").
+	if sub_def.has("modes"):
+		await execute_modal_trigger(sub_def, ctx)
+		return true
 
 	var effects: Array = sub_def.get("effects", []) as Array
 	for effect in effects:
@@ -413,6 +417,17 @@ func _evaluate_condition(condition: Dictionary, ctx: GameContext) -> bool:
 
 		"runner_made_successful_run":
 			return ctx.runner_made_successful_run_this_turn
+
+		"runner_has_installed":
+			# True when the Runner has an installed card of one of params.card_types
+			# (any type when empty), e.g. Ballista's "trash 1 installed program" option.
+			var rhi_types: Array = params.get("card_types", []) as Array
+			for rhi_c in ctx.runner_rig:
+				var rhi_ic: InstalledCard = rhi_c as InstalledCard
+				if rhi_ic != null and rhi_ic.card_record != null and \
+						(rhi_types.is_empty() or rhi_types.has(rhi_ic.card_record.card_type)):
+					return true
+			return false
 
 		"runner_ran_all_three_centrals_this_turn":
 			# True when the runner made successful runs on HQ, R&D, AND Archives this turn.
@@ -3998,8 +4013,12 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			if dm == null:
 				return
 			var chosen: CardRecord = null
-			if dm.has_method("choose_card_from_hand"):
-				var entry: Variant = await dm.choose_card_from_hand(ctx.runner_hand, ctx)
+			# Only cards that can be installed (not events).
+			var ifgo_pool: Array = ctx.runner_hand.filter(func(h):
+				var hr: CardRecord = (h as Dictionary).get("card_record", null) as CardRecord
+				return hr != null and hr.card_type in ["program", "hardware", "resource"])
+			if not ifgo_pool.is_empty() and dm.has_method("choose_card_from_hand"):
+				var entry: Variant = await dm.choose_card_from_hand(ifgo_pool, ctx)
 				if entry != null:
 					chosen = (entry as Dictionary).get("card_record", null) as CardRecord
 			if chosen == null:
@@ -4402,32 +4421,34 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		# ── Malapert Data Vault: peek top of R&D; add to HQ if agenda/operation ──
 
-		"malapert_top_rd_to_hq":
-			if ctx.corp_deck.is_empty():
-				ctx.send_log("Malapert Data Vault: R&D is empty.")
+		"malapert_search_rd_to_hq":
+			# Malapert Data Vault: whenever the Corp scores an agenda from the root of this
+			# server, it may search R&D for 1 non-agenda card, reveal it and add it to HQ,
+			# then shuffle R&D.
+			var mal_self := _get_self_card(ctx)
+			if mal_self == null or ctx.current_event_data.get("server_id", "") != mal_self.server_id:
+				return
+			var mal_pool: Array = []
+			for mal_r in ctx.corp_deck:
+				var mal_rec: CardRecord = mal_r as CardRecord
+				if mal_rec != null and mal_rec.card_type != "agenda":
+					mal_pool.append({"card_id": mal_rec.id, "card_record": mal_rec})
+			if mal_pool.is_empty():
+				ctx.send_log("Malapert Data Vault: no non-agenda card in R&D.")
+				return
+			var mal_chosen: Variant = null
+			var mal_dm: Object = ctx.corp_decision_maker
+			if mal_dm != null and mal_dm.has_method("choose_card_from_hand"):
+				mal_chosen = await mal_dm.choose_card_from_hand(mal_pool, ctx, {"reason": "search_rd_to_hq"})
 			else:
-				var top_card: CardRecord = ctx.corp_deck[0] as CardRecord
-				if top_card == null:
-					pass
-				elif top_card.card_type in ["agenda", "operation"]:
-					# Corp always benefits from pulling an agenda or operation into hand.
-					# Default AI: always accept. A human chooser method can override.
-					var should_add := true
-					if ctx.corp_decision_maker != null and \
-							ctx.corp_decision_maker.has_method("choose_malapert_add_to_hq"):
-						should_add = await ctx.corp_decision_maker.choose_malapert_add_to_hq(top_card, ctx)
-					if should_add:
-						ctx.corp_deck.pop_front()
-						ctx.corp_hand.append({"card_id": top_card.id, "card_record": top_card})
-						ctx.send_log("Malapert Data Vault: %s (%s) moved from top of R&D to HQ." % [
-							top_card.title, top_card.card_type
-						])
-					else:
-						ctx.send_log("Malapert Data Vault: Corp declines to add %s to HQ." % top_card.title)
-				else:
-					ctx.send_log("Malapert Data Vault: Top of R&D is %s (%s) — not an agenda or operation." % [
-						top_card.title, top_card.card_type
-					])
+				mal_chosen = mal_pool[0]
+			if mal_chosen != null:
+				var mal_pick: CardRecord = (mal_chosen as Dictionary).get("card_record", null) as CardRecord
+				ctx.corp_deck.erase(mal_pick)
+				ctx.corp_hand.append({"card_id": mal_pick.id, "card_record": mal_pick})
+				ctx.send_log("Malapert Data Vault: %s reveals %s and adds it to HQ." % [
+					ctx.corp_name(), mal_pick.title])
+			ctx.shuffle(ctx.corp_deck)
 
 		# ── Precision Design: add 1 card from Archives to HQ ─────────────────
 
@@ -4833,13 +4854,14 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 
 		# ── Weyland Built to Last: gain 2cr on first advance each turn ────────
 
-		"gain_credits_first_advance_this_turn":
-			if ctx.corp_gained_advance_credits_this_turn:
+		"gain_credits_if_advanced_from_zero":
+			# Weyland Consortium: Built to Last — whenever the Corp advances a card, gain 2
+			# if it had no advancement counters (the advance placed its first counter).
+			if int(ctx.current_event_data.get("counters", -1)) != 1:
 				return
-			ctx.corp_gained_advance_credits_this_turn = true
 			var btl_amount: int = params.get("amount", 2)
 			ctx.corp_credits += btl_amount
-			ctx.send_log("Built to Last: %s gains %d cr (first advance this turn)." % [ctx.corp_name(), btl_amount])
+			ctx.send_log("Built to Last: %s gains %d cr (advanced a card with no counters)." % [ctx.corp_name(), btl_amount])
 
 		# ── Zahya: gain 1cr per access beyond the first in HQ/Archives ────────
 
@@ -5466,7 +5488,11 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			#   optional:      bool   — Corp may decline (default false)
 			#   zone:          String — force "ice" or "root"; "" = auto by card type
 			#   also_archives: bool   — include Archives (corp_discard) as a source
+			#   pay_costs:     bool   — the Corp pays the install cost (ice in the run's
+			#                           server costs 1 per ice there), as Ansel 1.0's
+			#                           "install 1 card" does; default false (ignore costs)
 			var iafh_max:          int    = params.get("max_installs", 1)
+			var iafh_pay:          bool   = params.get("pay_costs", false)
 			var iafh_opt:          bool   = params.get("optional", false)
 			var iafh_zone:         String = params.get("zone", "")
 			var iafh_also_arch:    bool   = params.get("also_archives", false)
@@ -5491,6 +5517,18 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 								"card_record": iafh_arch_rec,
 								"_zone":       "archives"
 							})
+
+				# The run's server, where an install goes during a run; ice installed
+				# there costs 1 per ice already protecting it.
+				var iafh_run_srv: Server = null
+				if ctx.run_active and ctx.run_target_server != "":
+					iafh_run_srv = ctx.get_server(ctx.run_target_server)
+				if iafh_pay and iafh_run_srv != null:
+					var iafh_tax: int = iafh_run_srv.ice_install_cost()
+					if ctx.corp_credits < iafh_tax:
+						iafh_candidates = iafh_candidates.filter(func(c):
+							var r: CardRecord = c.get("card_record", null) as CardRecord
+							return r != null and not r.is_ice())
 
 				if iafh_candidates.is_empty():
 					var iafh_src: String = "HQ or Archives" if iafh_also_arch else "HQ"
@@ -5529,13 +5567,19 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 				var iafh_z: String = iafh_zone
 				if iafh_z == "":
 					iafh_z = "ice" if iafh_record.is_ice() else "root"
+				var iafh_paid: int = 0
+				if iafh_pay and iafh_z == "ice":
+					iafh_paid = iafh_server.ice_install_cost()
+					ctx.corp_credits -= iafh_paid
 				var iafh_installed := _install_corp_card(iafh_record, iafh_server, iafh_z, false)
 				ctx.corp_installed_this_turn.append(iafh_record.id)
 				if iafh_src_zone == "hq":
 					ctx.corp_installed_from_hq_this_turn += 1
 				var iafh_src_label: String = "Archives" if iafh_src_zone == "archives" else "HQ"
-				ctx.send_log("%s installs %s from %s in %s (ignoring costs)." % [
-					ctx.corp_name(), iafh_record.title, iafh_src_label, iafh_server.display_name()
+				var iafh_cost_note: String = "paying %d" % iafh_paid if iafh_pay else "ignoring costs"
+				ctx.send_log("%s installs %s from %s in %s (%s)." % [
+					ctx.corp_name(), iafh_record.title, iafh_src_label, iafh_server.display_name(),
+					iafh_cost_note
 				])
 
 		# ── Empiricist / Syailendra: place advancement counter on installed ───
@@ -14098,7 +14142,7 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			# VP31 Vertigo pass_ice trigger: prevent runner from stealing or trashing
 			# any card for the remainder of this run.
 			ctx.runner_cannot_steal_or_trash_this_run = true
-			ctx.send_log("Vertigo: %s cannot steal or trash cards for the rest of this run." % \
+			ctx.send_log("%s cannot steal or trash cards for the rest of this run." % \
 				ctx.runner_name())
 
 		# ── RWR Sisyphus Protocol: Corp may pay or trash to force re-encounter ────
@@ -14586,9 +14630,12 @@ func _execute_effect(effect: Dictionary, ctx: GameContext, chosen_target: Varian
 			await _deal_damage("meat", 1, ctx)
 
 		"derez_host_ice":
-			# Tranquilizer: at the start of Corp's turn, derez the ice this program is hosted on.
+			# Tranquilizer: derez the ice this program is hosted on, once it hosts at least
+			# params.min_virus virus counters (default 0: always).
 			var dhi_self := _get_self_card(ctx)
 			if dhi_self == null:
+				return
+			if dhi_self.get_counter("virus") < int(params.get("min_virus", 0)):
 				return
 			if dhi_self.hosted_on_id == "":
 				ctx.send_log("Tranquilizer: not hosted on ice — no effect.")

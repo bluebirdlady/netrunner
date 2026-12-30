@@ -46,6 +46,9 @@ var broken_with_decoder: bool = false
 # Bioroid click-break paid for in a block (Ansel 2.0: lose [click][click] to break up
 # to 2): breaks still owed from the last payment, used before any more clicks.
 var bioroid_prepaid_breaks: int = 0
+# "N credits: break up to 2 subroutines" breakers (subs_per_use > 1): breaks still owed
+# from the last payment, per breaker instance id, used before paying again.
+var breaker_prepaid_breaks: Dictionary = {}
 
 
 # ── Construction ──────────────────────────────────────────────────────────────
@@ -83,6 +86,10 @@ static func make(ice: InstalledCard, subs: Array, breakers: Array, game_ctx: Obj
 				var enc_server: Object = game_ctx.get_server(ice.server_id)
 				if enc_server != null and enc_server.ice.size() == 1:
 					e.ice_strength += only_ice_bonus
+			# Palisade: +N strength while protecting a remote server.
+			var remote_bonus: int = int(enc_ability.get("strength_bonus_if_remote", 0))
+			if remote_bonus > 0 and ice.server_id.begins_with("remote"):
+				e.ice_strength += remote_bonus
 	# Uprising: Colossus / Akhet — strength bonuses based on hosted advancement counters.
 	if game_ctx != null and game_ctx.has_meta("ability_registry"):
 		var enc_ab_reg2: Object = game_ctx.get_meta("ability_registry")

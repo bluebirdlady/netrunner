@@ -1484,7 +1484,8 @@ func _do_advance(player: String, action: GameAction) -> void:
 		ctx.corp_advanced_this_turn.append(card_id)
 
 	# Fire on_advance for identity abilities (e.g. Weyland: Built to Last)
-	await ctx.notify_event("on_advance", {"card_id": card_id}, interpreter)
+	await ctx.notify_event("on_advance", {"card_id": card_id,
+		"counters": card.get_counter("advancement")}, interpreter)
 
 	# Score the agenda if it now can be (requirement, restrictions, extra costs):
 	# AbilityInterpreter.score_if_able() (plan step 3.1b).

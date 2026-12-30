@@ -534,10 +534,22 @@ func _do_break_sub(action: Dictionary, encounter: EncounterState,
 	var break_trashed_discount: int = break_dict.get("discount_if_runner_trashed_own", 0)
 	if break_trashed_discount > 0 and ctx.runner_trashed_own_installed_this_turn:
 		cost = max(0, cost - break_trashed_discount)
+	# discount_if_successful_run: costs N less if the Runner made a successful run this turn (Marjanah)
+	var break_run_discount: int = break_dict.get("discount_if_successful_run", 0)
+	if break_run_discount > 0 and ctx.runner_made_successful_run_this_turn:
+		cost = max(0, cost - break_run_discount)
 
 	# Parhelion: Tremolo — reduce cost_per_sub by number of installed cybernetic hardware (min 0)
 	if break_dict.get("cybernetic_cost_reduction", false):
 		cost = max(0, cost - ctx.count_installed_cybernetic_hardware())
+
+	# "N credits: break up to subs_per_use subroutines" — one payment covers that many
+	# breaks, so a break still owed from the last payment costs nothing.
+	var spu: int = int(break_dict.get("subs_per_use", 0))
+	var prepaid: int = int(encounter.breaker_prepaid_breaks.get(breaker.runtime_instance_id, 0))
+	var use_prepaid: bool = spu > 1 and virus_cost == 0 and prepaid > 0
+	if use_prepaid:
+		cost = 0
 
 	if virus_cost > 0:
 		# Botulus spends virus counters.
@@ -558,6 +570,9 @@ func _do_break_sub(action: Dictionary, encounter: EncounterState,
 		return false
 	else:
 		ctx.runner_spend_credits(cost)
+	if spu > 1 and virus_cost == 0:
+		encounter.breaker_prepaid_breaks[breaker.runtime_instance_id] = \
+			prepaid - 1 if use_prepaid else spu - 1
 
 	encounter.break_subroutine(sub_index)
 	var sub_label: String = (encounter.subroutines[sub_index] as Dictionary).get("label", "subroutine %d" % sub_index)
@@ -727,6 +742,9 @@ func _do_break_all(action: Dictionary, encounter: EncounterState,
 	var ball_trashed_discount: int = break_dict.get("discount_if_runner_trashed_own", 0)
 	if ball_trashed_discount > 0 and ctx.runner_trashed_own_installed_this_turn:
 		cost_per_sub = max(0, cost_per_sub - ball_trashed_discount)
+	var ball_run_discount: int = break_dict.get("discount_if_successful_run", 0)
+	if ball_run_discount > 0 and ctx.runner_made_successful_run_this_turn:
+		cost_per_sub = max(0, cost_per_sub - ball_run_discount)
 
 	# Parhelion: Tremolo — reduce cost_per_sub by number of installed cybernetic hardware (min 0)
 	if break_dict.get("cybernetic_cost_reduction", false):
@@ -773,6 +791,20 @@ func _do_break_all(action: Dictionary, encounter: EncounterState,
 			var sub_label_v: String = (encounter.subroutines[idx] as Dictionary).get("label", "sub %d" % idx)
 			ctx.send_log("[Encounter] %s breaks '%s' (1 virus, %d remaining)." % [
 				breaker.display_name(), sub_label_v, breaker.get_counter("virus")])
+	elif subs_cap > 1:
+		# "N credits: break up to subs_per_use subroutines": one payment covers the
+		# subroutines chosen above (already capped at subs_per_use).
+		if ctx.runner_available_credits() < cost_per_sub:
+			ctx.send_log("[Encounter] %s cannot afford to break (need %d cr)." % [
+				breaker.display_name(), cost_per_sub])
+			return false
+		ctx.runner_spend_credits(cost_per_sub)
+		for idx in unbroken:
+			encounter.break_subroutine(idx)
+			var spu_label: String = (encounter.subroutines[idx] as Dictionary).get("label", "sub %d" % idx)
+			ctx.send_log("[Encounter] %s breaks '%s'." % [breaker.display_name(), spu_label])
+		ctx.send_log("[Encounter] %s: paid %d cr for up to %d subroutines." % [
+			breaker.display_name(), cost_per_sub, subs_cap])
 	else:
 		var total_cost: int = cost_per_sub * unbroken.size()
 		if ctx.runner_available_credits() < total_cost:

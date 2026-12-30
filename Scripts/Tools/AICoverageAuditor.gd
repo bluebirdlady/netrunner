@@ -58,7 +58,19 @@ const AiCardHints = preload("res://Scripts/AI/AiCardHints.gd")
 # Known gaps between a card's text and what the engine does, as card id -> note.
 # Each comes from the plan (Planning/plan_audit_fixes.md); remove an entry once fixed.
 const RULES_LIMITS: Dictionary = {
-	"ansel_1_0": "Subroutine data doesn't match the card text: trashes only a resource, installs only ice from HQ, and ends the run instead of stopping steals and trashes (plan step 3.7)",
+	"ansel_1_0": "Installs into the run's server or a new remote, not anywhere the Corp chooses (plan step 3.7a)",
+	"anoetic_void": "Fires at the breach, once per turn, instead of whenever the Runner approaches the server (plan step 3.7a)",
+	"docklands_pass": "Adds the access on every successful HQ run, not only the first breach each turn (plan step 3.7a)",
+	"telework_contract": "No once-per-turn limit on its click ability (plan step 3.7a)",
+	"jailbreak": "Doesn't draw 1 card when the run is successful (plan step 3.7a)",
+	"spin_doctor": "Its ability costs a click and trashes it; on the card it is free and removes it from the game (plan step 3.7a)",
+	"longevity_serum": "Never trashes cards from HQ (the card allows any number, including none) (plan step 3.7a)",
+	"pantograph": "The grip install skips the normal install path (memory limits, install triggers) (plan step 3.7a)",
+	"hansei_review": "Data is for another printing: needs a successful run and gains 3, instead of gaining 10 and trashing 1 from HQ (plan step 3.7b)",
+	"jinteki_restoring_humanity": "Data is for another card: draws at turn start, instead of gaining 1 when the discard phase ends with a facedown card in Archives (plan step 3.7b)",
+	"luminal_transubstantiation": "Data is for another card: gains 2 and draws 2, instead of gaining 3 clicks and blocking further scores (plan step 3.7b)",
+	"manegarm_skunkworks": "Costs 4 credits to pass instead of 5 (plan step 3.7b)",
+	"ping": "Gives a tag whenever rezzed, not only when rezzed during a run on its server (plan step 3.7b)",
 	"tao_salonga_telepresence_magician": "Ice swap only offers ice in the same server; the card allows any 2 pieces (plan step 3.2)",
 	"zahya_sadeghi_versatile_smuggler": "Fires when the breach ends rather than when the run ends (plan step 3.2)",
 	"remastered_edition": "Hosted-counter ability is modelled as a click action; on the card it costs no click (plan step 3.3c)",

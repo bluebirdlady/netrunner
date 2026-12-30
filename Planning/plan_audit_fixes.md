@@ -868,6 +868,102 @@ predate later AI hints (Chain Reaction, Kompromat, Tailgate and Take a Dive are 
   Whistleblower, Devil Charm) when their sets come into use.
 - **Test:** a RulesTest scenario for each corrected card.
 
+**System Gateway comparison (2026-12-30).** Reading all 77 cards' text beside their data found far
+more than Ansel 1.0: about 40 cards whose data doesn't match the printed text, most of them in
+the tuner decks. The data looks written from memory of other printings or other cards (Hedge
+Fund-style numbers, swapped breaker types). So 3.7 is split:
+
+#### 3.7a Tuner-deck cards
+
+Wrong (the engine does something the card doesn't say):
+- **Above the Law:** gives a tag; should let the Corp trash 1 installed resource.
+- **Ballista:** two subroutines; should be one, "trash 1 installed program or end the run".
+- **Botulus:** counter on the *Corp's* turn start; should be the Runner's.
+- **Buzzsaw:** barrier breaker, boost 2 for +3; should break up to 2 code gate subs for 1, boost 3 for +1.
+- **Carmen:** boost 1 for +3; should be 2 for +3.
+- **Cleaver:** 1 sub per use, boost 1 for +2; should be up to 2 subs, boost 2 for +1.
+- **Conduit:** no click ability; every successful R&D run gets the bonus accesses.
+- **Creative Commission, VRcation:** lose a click next turn; should lose one now if any remain.
+- **Echelon:** code gate breaker, boost 1 for +2; should be sentry, boost 3 for +2.
+- **Government Subsidy:** 14 credits; should be 15.
+- **Karunā:** second sub ends the run; should do 2 net damage.
+- **Longevity Serum:** an `on_play` (never fires for an agenda) that shuffles and gains
+  credits; should, on score, trash any number from HQ and shuffle up to 3 from Archives into R&D.
+- **Marjanah:** gains power counters on passing ice; its successful-run discount is missing.
+- **Orbital Superiority:** always 4 meat; should be 4 meat only if tagged, otherwise 1 tag.
+- **Pantograph:** Corp scores only, free install, no credit, no +1 MU; should trigger on scores
+  and steals, gain 1, then install from grip paying costs.
+- **Pennyshaver:** a credit on install and only central runs; should be every successful run.
+- **Pharos:** third sub gives 2 tags and needs 3 counters; should be tag, ETR, ETR, with +5
+  strength at 3 or more advancement counters.
+- **Smartware Distributor:** turn start adds 1, click takes all; should be click places 3, turn
+  start takes 1.
+- **Superconducting Hub:** on steal the Runner draws 2; nothing should happen on a steal.
+- **T400 Memory Diamond:** +2 MU and +1 link; should be +1 MU and +1 hand size.
+- **Tithe:** Runner loses 1, end the run; should be 1 net damage, Corp gains 1.
+- **Tranquilizer:** derezzing at the Corp's turn start with no counters, and trashing itself on
+  derez; should add a counter on install and the Runner's turn start, derez host at 3 or more.
+- **Unity:** also gets base strength per breaker; only its boost should scale.
+- **Wildcat Strike:** draw 4 or gain 4; should be gain 6 or draw 4.
+- **DZMZ Optimizer:** empty data, so no +1 MU (its discount is in engine code).
+- **HB Precision Design:** the +1 maximum hand size is missing.
+
+Approximations (closer, but not the text): Anoetic Void (at breach, once per turn, instead of on
+approach), Docklands Pass and Telework Contract (no once-per-turn limit), Jailbreak (no draw),
+Mutual Favor (lists breaker subtypes instead of "icebreaker"), Spin Doctor (a click ability that
+trashes, instead of a free one that removes it from the game), Weyland: Built to Last (check
+"had no advancement counters" against "first advance this turn"), Malapert Data Vault (check
+the search and the "root of this server" condition), Tāo, Zahya (known).
+
+**Result (2026-12-30):** done apart from the approximations, which are now `RULES_LIMITS`
+entries so the coverage CSVs show them as Partial.
+- **Fixed to the text:** Ansel 1.0, Above the Law, Ballista, Botulus, Buzzsaw, Carmen, Cleaver,
+  Conduit, Creative Commission, VRcation, Echelon, Government Subsidy, Karunā, Longevity Serum
+  (shuffle only), Marjanah, Orbital Superiority, Palisade (missed in the list above: no +2 in a
+  remote), Pantograph, Pennyshaver, Pharos, Smartware Distributor, Superconducting Hub, T400,
+  Tithe, Tranquilizer, Unity, Wildcat Strike, DZMZ Optimizer, HB: Precision Design, Weyland:
+  Built to Last (it paid only on the first advance each turn) and Malapert Data Vault (it took
+  the top card of R&D, agendas included, from any server's score; now a search for a
+  non-agenda, only for scores from its own server).
+- **Engine pieces added:**
+  - **"Break up to N" breakers pay once per use.** The engine charged `cost_per_sub` for every
+    subroutine and only capped how many one activation could break, so Cleaver paid 3 for a
+    3-sub barrier instead of 2. One payment now covers `subs_per_use` breaks, tracked per
+    breaker in the encounter like Ansel 2.0's prepaid clicks, and the Corp's and Runner's cost
+    estimates use ceil(subs / per use). This also corrects Boi Tata, Makler, Tremolo, Nanuq,
+    Tunnel Vision and Afterimage.
+  - A subroutine can offer modes (Ballista: the Corp chooses trash or end the run), with a new
+    `runner_has_installed` condition so the trash option needs a program.
+  - `install_any_from_hq` takes `pay_costs` (Ansel 1.0 pays the ice install cost).
+  - `discount_if_successful_run` on breaks (Marjanah), `strength_bonus_if_remote` (Palisade),
+    `derez_host_ice` with `min_virus` (Tranquilizer), a passive `corp_hand_size_bonus`
+    (Precision Design), and `on_advance` now carries the card's counter count (Built to Last).
+  - Pantograph's install offers only installable cards (it offered events).
+  - The no-steal log line no longer says "Vertigo" (Ansel 1.0 uses it too).
+- **Still approximate** (`RULES_LIMITS`): Ansel 1.0 and Drafter install into the run's server
+  or a new remote; Anoetic Void, Docklands Pass, Telework Contract, Jailbreak, Spin Doctor,
+  Longevity Serum (never trashes from HQ) and Pantograph (its install skips memory limits and
+  install triggers). System Gateway is now Handled 62, Partial 15; the 3.7b cards are listed
+  as Partial until fixed.
+- **Tests:** RulesTest 68, 36 checks (Cleaver's cost, Pharos and Palisade strength, Ballista
+  both ways, Ansel 1.0's three subroutines, Tithe, Orbital both ways, T400, Precision Design,
+  Smartware, Tranquilizer, Government Subsidy, Creative Commission, Built to Last, Malapert).
+  23 of the first 32 fail on the old data. Test 49 moved its Palisade to HQ, where Malandragem
+  can still bypass it. Suite: 515 passed, 0 failed, 4 known failures.
+- **For Phase 8:** `lose_clicks_next_turn` has two match arms (the second is dead), and
+  `corp_gained_advance_credits_this_turn` is no longer read.
+- **Self-play (50 baseline seeds):** SELFPLAY_37A
+
+#### 3.7b Other System Gateway cards
+
+- **Hansei Review:** needs a successful run and gains 3; should gain 10 and trash 1 from HQ.
+- **Jinteki: Restoring Humanity:** draws at turn start; should gain 1 when the discard phase ends
+  if Archives has a facedown card.
+- **Luminal Transubstantiation:** gains 2 and draws 2; should gain 3 clicks and stop scoring.
+- **Manegarm Skunkworks:** pay 4; should be 5.
+- **Ping:** tags on any rez; should be only when rezzed during a run on its server.
+- Check Brân 1.0's install position, Neurospike's sum of points and Sprint's shuffle.
+
 **Phase 3 gate:** checkpoint batch has no script errors, the handler check reports zero unknown
 types for System Gateway cards, and the three identities' abilities show up in game logs.
 
@@ -1104,7 +1200,8 @@ the seed-to-seed noise band, measured on held-out seeds.
 | 3.5b | Runner AI `choose_modes` type | done |
 | 3.5c | `choose_card_from_hand` arity | done |
 | 3.6 | Coverage CSVs | done |
-| 3.7 | Ability data matches card text | |
+| 3.7a | Ability data: tuner-deck cards | done |
+| 3.7b | Ability data: other System Gateway cards | |
 | 4.1 | Evaluation probe | |
 | 4.2 | A1 scoring value | |
 | 4.3 | A2 Runner model | |

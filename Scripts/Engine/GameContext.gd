@@ -1273,7 +1273,10 @@ func count_fracters_in_heap() -> int:
 
 
 func corp_max_hand_size() -> int:
-	return 5 + corp_hand_size_bonus
+	var passive := 0
+	for mod in _state_modifiers.get("corp_hand_size_bonus", []):
+		passive += int((mod as Dictionary).get("value", 0))
+	return 5 + corp_hand_size_bonus + passive
 
 func runner_max_hand_size() -> int:
 	return 5 + runner_hand_size_bonus - runner_core_damage_taken \

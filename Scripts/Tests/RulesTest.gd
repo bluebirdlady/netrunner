@@ -80,6 +80,7 @@ extends Control
 #  66. Every signal a script emits on itself is declared; TurnManager forwards the
 #      interpreter's state-change signals
 #  67. The coverage CSVs match the coverage auditor's output (rules and AI columns)
+#  68. System Gateway cards do what their printed text says (plan step 3.7a)
 #
 # Runs headless through RunAllTests, or from its own scene with the button
 # (RunButton + OutputLabel in VBoxContainer).
@@ -176,6 +177,7 @@ func _on_run_pressed() -> void:
 	await _test_corp_discard_is_awaited()
 	_test_emitted_signals_are_declared()
 	_test_coverage_csvs_current()
+	await _test_system_gateway_card_text()
 
 	_log("")
 	_log("[b]Results: %d passed, %d failed[/b]" % [_pass_count, _fail_count])
@@ -1254,7 +1256,8 @@ func _test_mid_encounter_bypass_stops_subs() -> void:
 	ctx.corp_decision_maker = _StubCorpNoRez.new()
 	ctx.runner_decision_maker = _StubRunnerMalandragemOnce.new()
 	_runner_program(ctx, "malandragem", 2)
-	var remote := ctx.create_remote_server()
+	# On HQ: in a remote, Palisade gets +2 strength, beyond Malandragem's reach.
+	var remote := ctx.get_server("hq")
 	var ice := _ice_card("palisade", ["barrier"], 2, remote.server_id)
 	remote.install_ice(ice)
 	var machine := RunStateMachine.new(ctx, _ability_registry)
@@ -1936,6 +1939,174 @@ func _read_csv_rows(path: String) -> Array:
 			continue
 		rows.append(row)
 	return rows
+
+
+class _StubCorpCardText extends RefCounted:
+	var mode := 0
+	func choose_modes(_modes: Array, _n: int, _ctx: GameContext) -> Array:
+		return [mode]
+	func choose_target(pool: Array, _opts: Dictionary = {}) -> Variant:
+		return pool[0] if not pool.is_empty() else null
+	func choose_card_from_hand(cards: Array, _ctx: GameContext, _opts: Dictionary = {}) -> Variant:
+		return cards[0] if not cards.is_empty() else null
+
+
+func _run_own(interp: AbilityInterpreter, ctx: GameContext, card: InstalledCard, trigger: Dictionary) -> void:
+	ctx.current_event_data = {"card_instance_id": card.runtime_instance_id, "card": card}
+	await interp.execute_trigger(trigger, ctx)
+	ctx.current_event_data = {}
+
+
+func _test_system_gateway_card_text() -> void:
+	_log("[b]Test 68[/b] — System Gateway cards do what their text says (plan step 3.7a)")
+	var ctx := _make_ctx()
+	var tm := TurnManager.new(ctx, _ability_registry)
+	var interp := tm.interpreter
+	var corp := _StubCorpCardText.new()
+	ctx.corp_decision_maker = corp
+
+	# Cleaver: 1 credit breaks up to 2 barrier subroutines.
+	ctx.runner_credits = 10
+	var cleaver := _runner_program(ctx, "cleaver")
+	var wall := _ice_card("test_barrier", ["barrier"], 0, "hq")
+	var subs: Array = []
+	for i in 3:
+		subs.append({"label": "End the run.", "effects": [{"type": "end_run"}]})
+	var enc := EncounterState.make(wall, subs, [cleaver], ctx)
+	for i in 3:
+		await interp.process_encounter_action(
+			{"type": "break_subroutine", "card_id": "cleaver", "sub_index": i}, enc, ctx, _ability_registry)
+	_expect_eq("cleaver: 3 subs for 2 credits", ctx.runner_credits, 8)
+	_expect_eq("cleaver: all broken", enc.all_broken(), true)
+	_expect_eq("buzzsaw breaks code gates", (_ability_registry.get_break_for_ice("buzzsaw", ["code_gate"]) != null), true)
+	_expect_eq("echelon breaks sentries", (_ability_registry.get_break_for_ice("echelon", ["sentry"]) != null), true)
+
+	# Pharos +5 at 3 advancement counters; Palisade +2 only in a remote.
+	var pharos := _ice_card("pharos", ["barrier"], 3, "hq")
+	pharos.add_counter("advancement", 3)
+	_expect_eq("pharos: +5 strength at 3 counters", EncounterState.make(pharos, [], [], ctx).effective_ice_strength(), 8)
+	var remote := ctx.create_remote_server()
+	var pal_r := _ice_card("palisade", ["barrier"], 2, remote.server_id)
+	var pal_h := _ice_card("palisade", ["barrier"], 2, "hq")
+	_expect_eq("palisade: +2 in a remote", EncounterState.make(pal_r, [], [], ctx).effective_ice_strength(), 4)
+	_expect_eq("palisade: no bonus on HQ", EncounterState.make(pal_h, [], [], ctx).effective_ice_strength(), 2)
+
+	# Ballista: one subroutine, "trash 1 installed program or end the run".
+	var ballista_subs: Array = _ability_registry.get_subroutines("ballista")
+	_expect_eq("ballista: one subroutine", ballista_subs.size(), 1)
+	ctx.run_ended = false
+	corp.mode = 0
+	await interp.execute_subroutine(ballista_subs[0] as Dictionary, ctx)
+	_expect_eq("ballista: a program installed -> the Corp trashes it", ctx.runner_rig.has(cleaver), false)
+	_expect_eq("ballista: ...and the run goes on", ctx.run_ended, false)
+	await interp.execute_subroutine(ballista_subs[0] as Dictionary, ctx)
+	_expect_eq("ballista: no program -> end the run", ctx.run_ended, true)
+
+	# Ansel 1.0: trash any installed Runner card; install from HQ or Archives, paying.
+	var ansel_subs: Array = _ability_registry.get_subroutines("ansel_1_0")
+	var deck := _runner_card(ctx, tm, "test_hardware", "hardware")
+	await interp.execute_subroutine(ansel_subs[0] as Dictionary, ctx)
+	_expect_eq("ansel 1.0: trashes hardware too", ctx.runner_rig.has(deck), false)
+	var hq_srv := ctx.get_server("hq")
+	hq_srv.install_ice(_ice_card("test_outer", ["barrier"], 1, "hq"))
+	ctx.run_active = true
+	ctx.run_target_server = "hq"
+	ctx.corp_credits = 3
+	ctx.corp_discard.append(_plain_card("test_new_ice", "ice"))
+	await interp.execute_subroutine(ansel_subs[1] as Dictionary, ctx)
+	_expect_eq("ansel 1.0: installs ice from Archives on the run's server", hq_srv.ice.size(), 2)
+	_expect_eq("ansel 1.0: pays the install cost", ctx.corp_credits, 2)
+	ctx.runner_cannot_steal_or_trash_this_run = false
+	await interp.execute_subroutine(ansel_subs[2] as Dictionary, ctx)
+	_expect_eq("ansel 1.0: no steals or trashes this run", ctx.runner_cannot_steal_or_trash_this_run, true)
+	ctx.run_active = false
+
+	# Tithe: 1 net damage, then the Corp gains 1.
+	var tithe_subs: Array = _ability_registry.get_subroutines("tithe")
+	_fill_grip(ctx, 3)
+	ctx.corp_credits = 0
+	await interp.execute_subroutine(tithe_subs[0] as Dictionary, ctx)
+	await interp.execute_subroutine(tithe_subs[1] as Dictionary, ctx)
+	_expect_eq("tithe: 1 net damage", ctx.runner_hand.size(), 2)
+	_expect_eq("tithe: Corp gains 1", ctx.corp_credits, 1)
+
+	# Orbital Superiority: 1 tag if untagged, 4 meat if tagged.
+	var orbital: Dictionary = _ability_registry.get_on_score("orbital_superiority")
+	ctx.runner_tags = 0
+	_fill_grip(ctx, 5)
+	await interp.execute_trigger(orbital, ctx)
+	_expect_eq("orbital: untagged -> 1 tag", ctx.runner_tags, 1)
+	_expect_eq("orbital: ...and no damage", ctx.runner_hand.size(), 5)
+	await interp.execute_trigger(orbital, ctx)
+	_expect_eq("orbital: tagged -> 4 meat damage", ctx.runner_hand.size(), 1)
+
+	# Hand size and MU: T400 (+1 MU, +1 hand size), HB: Precision Design (+1 Corp hand size).
+	var mu_before: int = ctx.runner_total_mu()
+	var hs_before: int = ctx.runner_max_hand_size()
+	_runner_card(ctx, tm, "t400_memory_diamond", "hardware")
+	_expect_eq("t400: +1 MU", ctx.runner_total_mu(), mu_before + 1)
+	_expect_eq("t400: +1 hand size", ctx.runner_max_hand_size(), hs_before + 1)
+	tm._register_identity_listeners("identity_corp", "haas_bioroid_precision_design")
+	_expect_eq("hb precision design: Corp hand size 6", ctx.corp_max_hand_size(), 6)
+
+	# Smartware Distributor: click places 3; the Runner's turn start takes 1.
+	var smart := _runner_card(ctx, tm, "smartware_distributor", "resource")
+	await _run_own(interp, ctx, smart, _ability_registry._abilities["smartware_distributor"]["click_action"])
+	_expect_eq("smartware: click places 3", smart.get_counter("credits"), 3)
+	ctx.runner_credits = 0
+	await ctx.notify_event("runner_turn_start", {}, interp)
+	_expect_eq("smartware: turn start takes 1", ctx.runner_credits, 1)
+	_expect_eq("smartware: 2 left", smart.get_counter("credits"), 2)
+
+	# Tranquilizer: a counter per Runner turn; derezzes its host at 3.
+	var host := _ice_card("test_host", ["barrier"], 1, "hq")
+	hq_srv.install_ice(host)
+	var tranq := _runner_card(ctx, tm, "tranquilizer", "program")
+	tranq.hosted_on_id = host.runtime_instance_id
+	for i in 2:
+		await ctx.notify_event("runner_turn_start", {}, interp)
+	_expect_eq("tranquilizer: 2 counters, host still rezzed", host.is_rezzed, true)
+	await ctx.notify_event("runner_turn_start", {}, interp)
+	_expect_eq("tranquilizer: derezzes host at 3", host.is_rezzed, false)
+	_expect_eq("tranquilizer: not trashed", ctx.runner_rig.has(tranq), true)
+
+	# Events: Government Subsidy gains 15; Creative Commission loses a click now.
+	ctx.corp_credits = 0
+	await interp.execute_trigger(_ability_registry.get_on_play("government_subsidy"), ctx)
+	_expect_eq("government subsidy: 15", ctx.corp_credits, 15)
+	ctx.runner_clicks = 3
+	ctx.runner_credits = 0
+	await interp.execute_trigger(_ability_registry.get_on_play("creative_commission"), ctx)
+	_expect_eq("creative commission: gain 5", ctx.runner_credits, 5)
+	_expect_eq("creative commission: lose a click now", ctx.runner_clicks, 2)
+
+	# Weyland: Built to Last — 2 credits each time a card with no counters is advanced.
+	var w := _make_ctx()
+	var wtm := TurnManager.new(w, _ability_registry)
+	wtm._register_identity_listeners("identity_corp", "weyland_consortium_built_to_last")
+	w.corp_credits = 0
+	await w.notify_event("on_advance", {"card_id": "a", "counters": 1}, wtm.interpreter)
+	await w.notify_event("on_advance", {"card_id": "a", "counters": 2}, wtm.interpreter)
+	await w.notify_event("on_advance", {"card_id": "b", "counters": 1}, wtm.interpreter)
+	_expect_eq("built to last: 2 per card advanced from 0, twice in a turn", w.corp_credits, 4)
+
+	# Malapert Data Vault: a non-agenda card from R&D, only for scores from its server.
+	var m := _make_ctx()
+	m.corp_decision_maker = _StubCorpCardText.new()
+	var mtm := TurnManager.new(m, _ability_registry)
+	var msrv := m.create_remote_server()
+	var vault := InstalledCard.make_runtime_instance(_plain_card("malapert_data_vault", "upgrade"),
+		msrv.server_id, "root", true)
+	msrv.install_in_root(vault)
+	mtm._register_card_listeners(vault)
+	m.corp_deck.append(_agenda("test_agenda", 2))
+	m.corp_deck.append(_plain_card("test_operation", "operation"))
+	await m.notify_event("corp_scores_agenda", {"agenda_id": "x", "server_id": "hq"}, mtm.interpreter)
+	_expect_eq("malapert: nothing for a score elsewhere", m.corp_hand.size(), 0)
+	await m.notify_event("corp_scores_agenda", {"agenda_id": "x", "server_id": msrv.server_id}, mtm.interpreter)
+	_expect_eq("malapert: one card to HQ", m.corp_hand.size(), 1)
+	_expect_eq("malapert: never an agenda", (m.corp_hand[0] as Dictionary).get("card_id", ""), "test_operation")
+	_log("")
 
 
 func _collect_gd_files(dir_path: String, out: Array) -> void:
